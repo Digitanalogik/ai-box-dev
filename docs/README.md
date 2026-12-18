@@ -42,6 +42,7 @@
 
 See **[fi/README.md](fi/README.md)**:
 - **[fi/ESITTELY.md](fi/ESITTELY.md)** — Executive & architectural overview.
+- **[fi/AI-BOX-Projektiesittely.pdf](fi/AI-BOX-Projektiesittely.pdf)** — Two-page Finnish project summary for decision-makers (PoC v1, 2026-12-18).
 - **[fi/QUICKSTART-LIVE.md](fi/QUICKSTART-LIVE.md)** — Copy-paste terminal guide for local Docker, local LLM, and LAN-isolated Incus KVM VM runs.
 - **[fi/KAAVIOT.md](fi/KAAVIOT.md)** — 5-level visual architecture & Mermaid sequence/process/state diagrams.
 - **[fi/TIETOTURVA-YHTEENVETO.md](fi/TIETOTURVA-YHTEENVETO.md)** — Distilled security & 7-audit synthesis (`I10` proof table, P1 results, P2.1 limits, Stage-2 veto gates).
