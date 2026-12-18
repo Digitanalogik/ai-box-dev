@@ -125,3 +125,9 @@ See [docs/testing.md](docs/testing.md) (English) or [docs/fi/QUICKSTART-LIVE.md]
 | **[docs/k8s-deployment.md](docs/k8s-deployment.md)** | Future Stage 2 | **[FROZEN FUTURE VISION]** Stage 1 → Stage 2 corporate Kubernetes promotion guide |
 | **[docs/archive/README.md](docs/archive/README.md)** | Reference Only | Frozen Phase-0 Finnish traceability baseline (`D1`–`D56`), W01/W02 cards, closed M1 sprint, and pre-audit pack |
 | **[AGENTS.md](AGENTS.md)** · **[SECURITY.md](SECURITY.md)** | Everyone | Canonical multi-agent engineering constitution (`I1`–`I10`, §4 Reality-Reset) and security/trust boundaries |
+
+---
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). Third-party harnesses, models and tools used with the box keep their own licenses.
