@@ -417,7 +417,7 @@ class HarnessResolutionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     runner.resolve_harness(bad, "S1")  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
-            runner.resolve_harness("reference", "S5")
+            runner.resolve_harness("reference", "S6")
         with self.assertRaises(ValueError):
             runner.resolve_harness("aimo", "S1", image_override="--privileged")
         with self.assertRaises(ValueError):
@@ -2074,7 +2074,7 @@ class CLIValidationAndSafeOutputTests(unittest.TestCase):
             cases = (
                 ["--data-class", "cloud", *base],
                 ["--harness", "unknown", *base],
-                ["--scenarios", "S5", *base],
+                ["--scenarios", "S6", *base],
                 ["--scenarios", "S1", "S1", *base],
                 ["--scenarios", "S1,", *base],
                 ["--pricing-in", "-1", *base],

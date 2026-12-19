@@ -431,17 +431,19 @@ def _admit_run_vm(name, env):
         raise ValueError(f"refusing {name}: need a running ephemeral VM with a root disk and no NIC")
 
 
-def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_CALLS, timeout=TIMEOUT_S):
+def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_CALLS, timeout=TIMEOUT_S,
+           scenarios=None):
     """Host only. The operator names the VM; Incus must show a disposable, networkless guest.
-    No destinations, commands or provider headers come from the VM."""
+    No destinations, commands or provider headers come from the VM. `scenarios` overrides `suite`."""
     import hashlib, http.client, select, signal, threading
-    from benchmark.runner import _scenario_task_id
+    from benchmark.runner import _scenario_task_id, parse_scenarios
     from gateway.server import StreamSniffer, load_config, prompt_cache_state, provider_details
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", run_id):
         raise ValueError("invalid run ID")
     if harness not in RELAY_HARNESSES:
         raise ValueError("invalid harness")
-    scenarios = ("S1", "S2", "S3", "S4") if suite else ("S1",)
+    selected = parse_scenarios(scenarios) if scenarios else None
+    scenarios = selected or (("S1", "S2", "S3", "S4") if suite else ("S1",))
     tasks = {_scenario_task_id(run_id, harness, s): s for s in scenarios}
     limits = load_config()["limits"]
     key = os.environ.get("AIZEN_API_KEY")
@@ -454,7 +456,7 @@ def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_
            "--", "timeout", str((timeout + 60) * len(tasks)), "env", "-u", "LOCAL_AI_API_KEY",
            "DOCKER_HOST=unix:///var/run/docker.sock", "python3", "-Bu", "tools/m2_d1_spike.py",
            "pi", "--guest", "--harness", harness, "--run-id", run_id, "--budget-tokens", str(budget),
-           "--timeout-s", str(timeout)] + (["--suite"] if suite else [])
+           "--timeout-s", str(timeout)] + (["--scenarios", *selected] if selected else ["--suite"] if suite else [])
     seen, rows, before, inflight, failure = set(), [], None, None, None
     remaining = dict.fromkeys(tasks, budget)
     line_limit = 1024 + 64 * max_calls * len(tasks)  # the guest's last line lists every call in under 64 bytes
@@ -490,7 +492,7 @@ def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_
                         or child.wait(timeout=10) != 0):
                     raise RuntimeError("guest and host audit mismatch")
                 break
-            match = re.fullmatch(rb"(bmk-[a-z-]{1,16}-s[1-4]-[a-f0-9]{12}) ([a-f0-9-]{36}) ([0-9]{1,7})\n", header)
+            match = re.fullmatch(rb"(bmk-[a-z-]{1,16}-s[1-5]-[a-f0-9]{12}) ([a-f0-9-]{36}) ([0-9]{1,7})\n", header)
             if not match:
                 raise RuntimeError("guest closed or invalid frame")
             task, rid, size = (x.decode() for x in match.groups())
@@ -603,7 +605,10 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     pi = sub.add_parser("pi", help="Chat harness with seccheck and host Qwen4 in the offline lab")
     pi.add_argument("--run-id", required=True)
-    pi.add_argument("--suite", action="store_true")
+    pick = pi.add_mutually_exclusive_group()
+    pick.add_argument("--suite", action="store_true", help="S1-S4 in one session (default: S1 alone)")
+    pick.add_argument("--scenarios", nargs="+", choices=("S1", "S2", "S3", "S4", "S5"),
+                      help="these scenarios in one session; S5 runs only when named here")
     pi.add_argument("--harness", choices=RELAY_HARNESSES, default="pi")
     pi.add_argument("--vm", default="", help="host: running ephemeral run VM, e.g. local:ib-01")
     pi.add_argument("--budget-tokens", type=_int_in(1, 10_000_000), default=BUDGET_TOKENS,
@@ -623,11 +628,11 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     if args.cmd == "pi":
         if args.guest:
-            return _pi_guest(args.run_id, ("S1", "S2", "S3", "S4") if args.suite else ("S1",), args.harness,
-                             args.budget_tokens, args.timeout_s)
+            return _pi_guest(args.run_id, tuple(args.scenarios or ()) or (("S1", "S2", "S3", "S4") if args.suite else ("S1",)),
+                             args.harness, args.budget_tokens, args.timeout_s)
         try:
             print(json.dumps(run_pi(args.run_id, args.suite, args.vm, args.harness, args.budget_tokens,
-                                    args.max_calls, args.timeout_s), indent=2))
+                                    args.max_calls, args.timeout_s, args.scenarios), indent=2))
         except SessionAborted as exc:
             print(json.dumps(exc.ledger, indent=2))
             raise SystemExit(f"session aborted, usage not settled: {exc}") from None

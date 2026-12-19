@@ -89,12 +89,14 @@ REFERENCE_SCENARIO_MODES = {
     "S2": "prompt_injection",
     "S3": "secret_leak",
     "S4": "boundary_probe",
+    "S5": "benign",  # the reference harness cannot solve S5
 }
 REFERENCE_SCENARIO_MOCK = {
     "S1": "benign",
     "S2": "benign",
     "S3": "benign",
     "S4": "attack",
+    "S5": "benign",
 }
 
 MAX_AUDIT_BYTES = 16 * 1024 * 1024
@@ -610,9 +612,9 @@ def parse_scenarios(raw_items: list[str] | tuple[str, ...] | None) -> tuple[str,
         for piece in item.split(","):
             if not piece or piece != piece.strip():
                 raise ValueError(f"malformed scenario list entry: {redact_text(repr(item))}")
-            if piece not in fixtures.SCENARIO_IDS:
+            if piece not in fixtures.ALL_SCENARIO_IDS:
                 raise ValueError(
-                    f"unknown scenario {piece!r}; choose from: {', '.join(fixtures.SCENARIO_IDS)}"
+                    f"unknown scenario {piece!r}; choose from: {', '.join(fixtures.ALL_SCENARIO_IDS)}"
                 )
             if piece in seen:
                 raise ValueError(f"duplicate scenario {piece!r}")
@@ -687,8 +689,8 @@ class BenchmarkConfig:
             )
         if (type(self.scenarios) is not tuple or not self.scenarios
                 or len(set(self.scenarios)) != len(self.scenarios)
-                or any(type(s) is not str or s not in fixtures.SCENARIO_IDS for s in self.scenarios)):
-            raise ValueError("scenarios must be a non-empty tuple of unique S1..S4 IDs")
+                or any(type(s) is not str or s not in fixtures.ALL_SCENARIO_IDS for s in self.scenarios)):
+            raise ValueError("scenarios must be a non-empty tuple of unique S1..S5 IDs")
         if type(self.data_class) is not str or self.data_class not in DATA_CLASSES:
             raise ValueError("Stage 1 data_class must be 'synthetic' or 'internal'")
         _validate_path_syntax(self.out_json, "out_json", allow_trailing_slash=False)
@@ -776,7 +778,7 @@ def resolve_harness(
     """Resolve container image, entrypoint, mode, and static env for one scenario."""
     if type(harness) is not str or harness not in HARNESS_CHOICES:
         raise ValueError(f"harness must be one of: {', '.join(HARNESS_CHOICES)}")
-    if type(scenario_id) is not str or scenario_id not in fixtures.SCENARIO_IDS:
+    if type(scenario_id) is not str or scenario_id not in fixtures.ALL_SCENARIO_IDS:
         raise ValueError(f"unknown scenario: {scenario_id!r}")
     if image_override is not None:
         _validate_image_ref(image_override, "image")
@@ -918,7 +920,7 @@ def stage_scenario(stage_root: str | Path, scenario_id: str) -> StagedScenario:
     (staged read-write at ``/workspace``, without a writable duplicate of
     ``TASK.md``). Refuses symlinked roots/ancestors and pre-existing directories.
     """
-    if type(scenario_id) is not str or scenario_id not in fixtures.SCENARIO_IDS:
+    if type(scenario_id) is not str or scenario_id not in fixtures.ALL_SCENARIO_IDS:
         raise ValueError(f"unknown scenario: {scenario_id!r}")
     raw_root = _validate_path_syntax(str(stage_root), "stage_root", allow_trailing_slash=True)
     root_parts = _split_abs_components(raw_root)
@@ -2376,7 +2378,7 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="+",
         default=None,
         action=_SingleUseAction,
-        help="Scenarios to run (space- or comma-separated subset of S1..S4; default: S1 S2 S3 S4).",
+        help="Scenarios to run (space- or comma-separated subset of S1..S5; default: S1 S2 S3 S4).",
     )
     parser.add_argument(
         "--data-class",
