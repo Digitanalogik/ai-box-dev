@@ -1,7 +1,7 @@
 # ADR-0006 — Empty the prompt cache before every benchmark task
 
 - **Date** 2026-12-19
-- **Status** Cache reset and identical limits requested by Tatu. The numbers marked † are Claude's proposal. Publishing the benchmark tag accepts them. Amends the run order in the [protocol](../harness-benchmark.md#balanced-run-order) and one Vibe setting under [ADR-0005](0005-common-chat-output-limit.md).
+- **Status** Cache reset and identical limits requested by Tatu. The numbers marked † are Claude's proposal. Publishing the benchmark tag accepts them. Extended by [ADR-0007](0007-models-and-reasoning-levels.md), which replaces the number of tasks and the limits below. Amends the run order in the [protocol](../harness-benchmark.md#balanced-run-order) and one Vibe setting under [ADR-0005](0005-common-chat-output-limit.md).
 
 ## Why
 

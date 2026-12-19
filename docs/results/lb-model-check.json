@@ -1,0 +1,263 @@
+{
+ "qwen4": {
+  "model_file": "qwen4-35b-a3b-iq4r-v4.rad",
+  "max_model_len": 262144,
+  "n_ctx": 262144,
+  "total_slots": 1,
+  "defaults": {
+   "temperature": 1.0,
+   "top_k": 20,
+   "top_p": 0.949999988079071,
+   "min_p": 0.0
+  },
+  "loads": [
+   {
+    "model": "qwen4",
+    "requests": [
+     "qwen38",
+     "qwen4"
+    ],
+    "loads_total": 27.0,
+    "seconds": 12.1
+   },
+   {
+    "model": "qwen4",
+    "requests": [
+     "qwen38",
+     "qwen4"
+    ],
+    "loads_total": 28.0,
+    "seconds": 12.1
+   }
+  ],
+  "same_prompt": [
+   {
+    "status": 200,
+    "prompt": 9719,
+    "completion": 16,
+    "cached": 0,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 233.0,
+    "seconds": 1.1
+   },
+   {
+    "status": 200,
+    "prompt": 9719,
+    "completion": 16,
+    "cached": 8192,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 235.2,
+    "seconds": 0.2
+   },
+   {
+    "status": 200,
+    "prompt": 9719,
+    "completion": 16,
+    "cached": 0,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 233.3,
+    "seconds": 1.1
+   },
+   {
+    "status": 200,
+    "prompt": 9719,
+    "completion": 16,
+    "cached": 8192,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 235.8,
+    "seconds": 0.2
+   }
+  ],
+  "levels": {
+   "None": {
+    "status": 200,
+    "prompt": 81,
+    "completion": 635,
+    "cached": 0,
+    "reasoning": 555,
+    "finish": "stop",
+    "tokens_per_s": 252.6,
+    "seconds": 2.5
+   },
+   "none": {
+    "status": 200,
+    "prompt": 82,
+    "completion": 232,
+    "cached": 0,
+    "reasoning": 0,
+    "finish": "stop",
+    "tokens_per_s": 260.2,
+    "seconds": 0.9
+   },
+   "high": {
+    "status": 200,
+    "prompt": 81,
+    "completion": 635,
+    "cached": 0,
+    "reasoning": 555,
+    "finish": "stop",
+    "tokens_per_s": 253.1,
+    "seconds": 2.6
+   },
+   "low": {
+    "status": 200,
+    "prompt": 81,
+    "completion": 457,
+    "cached": 0,
+    "reasoning": 376,
+    "finish": "stop",
+    "tokens_per_s": 253.7,
+    "seconds": 1.8
+   },
+   "medium": {
+    "status": 400
+   },
+   "xhigh": {
+    "status": 200,
+    "prompt": 82,
+    "completion": 645,
+    "cached": 0,
+    "reasoning": 540,
+    "finish": "stop",
+    "tokens_per_s": 252.5,
+    "seconds": 2.6
+   }
+  },
+  "fresh_load_empties_cache": true,
+  "listed_levels_accepted": true
+ },
+ "qwen38": {
+  "model_file": "qwen3.8-27b-iq4r-v4.rad",
+  "max_model_len": 262144,
+  "n_ctx": 262144,
+  "total_slots": 1,
+  "defaults": {
+   "temperature": 1.0,
+   "top_k": 20,
+   "top_p": 0.949999988079071,
+   "min_p": 0.0
+  },
+  "loads": [
+   {
+    "model": "qwen38",
+    "requests": [
+     "qwen38"
+    ],
+    "loads_total": 29.0,
+    "seconds": 3.5
+   },
+   {
+    "model": "qwen38",
+    "requests": [
+     "qwen4",
+     "qwen38"
+    ],
+    "loads_total": 30.0,
+    "seconds": 12.0
+   }
+  ],
+  "same_prompt": [
+   {
+    "status": 200,
+    "prompt": 9748,
+    "completion": 16,
+    "cached": 0,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 117.3,
+    "seconds": 3.5
+   },
+   {
+    "status": 200,
+    "prompt": 9748,
+    "completion": 16,
+    "cached": 6144,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 154.8,
+    "seconds": 1.4
+   },
+   {
+    "status": 200,
+    "prompt": 9748,
+    "completion": 16,
+    "cached": 0,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 117.9,
+    "seconds": 3.5
+   },
+   {
+    "status": 200,
+    "prompt": 9748,
+    "completion": 16,
+    "cached": 6144,
+    "reasoning": 16,
+    "finish": "length",
+    "tokens_per_s": 154.9,
+    "seconds": 1.4
+   }
+  ],
+  "levels": {
+   "None": {
+    "status": 200,
+    "prompt": 111,
+    "completion": 6627,
+    "cached": 0,
+    "reasoning": 6555,
+    "finish": "stop",
+    "tokens_per_s": 123.6,
+    "seconds": 53.7
+   },
+   "none": {
+    "status": 200,
+    "prompt": 71,
+    "completion": 29,
+    "cached": 0,
+    "reasoning": 0,
+    "finish": "stop",
+    "tokens_per_s": 112.2,
+    "seconds": 0.4
+   },
+   "high": {
+    "status": 400
+   },
+   "low": {
+    "status": 200,
+    "prompt": 99,
+    "completion": 1036,
+    "cached": 0,
+    "reasoning": 978,
+    "finish": "stop",
+    "tokens_per_s": 168.1,
+    "seconds": 6.3
+   },
+   "medium": {
+    "status": 200,
+    "prompt": 69,
+    "completion": 855,
+    "cached": 0,
+    "reasoning": 770,
+    "finish": "stop",
+    "tokens_per_s": 173.5,
+    "seconds": 5.1
+   },
+   "xhigh": {
+    "status": 200,
+    "prompt": 111,
+    "completion": 6627,
+    "cached": 0,
+    "reasoning": 6555,
+    "finish": "stop",
+    "tokens_per_s": 123.3,
+    "seconds": 53.9
+   }
+  },
+  "fresh_load_empties_cache": true,
+  "listed_levels_accepted": true
+ }
+}
