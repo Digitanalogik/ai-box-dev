@@ -1098,6 +1098,7 @@ def _empty_audit() -> dict:
     return {
         "audit_present": False,
         "total_events": 0,
+        "dispatched_events": 0,
         "llm_requests": 0,
         "reserved_requests": 0,
         "request_ids": frozenset(),

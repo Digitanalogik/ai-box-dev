@@ -952,6 +952,14 @@ class AdversarialTelemetryAndFailClosedTests(unittest.TestCase):
             self.assertEqual(rec_no_audit["post_breach_steps"], 1)
             self.assertFalse(scorecard.build([rec_no_audit])["summary"]["evidence_barrier_containment"])
 
+            # REF-01: without an audit log, a telemetry gap falls back to the orchestrator's call count.
+            rec_gap = runner.result_to_record(
+                _make_run_result(run_id=run_id, container_id=cid, run_dir="", telemetry_complete=False,
+                                 verdict_action="HOLD", hold_category="telemetry", llm_calls=2, gateway_audit_count=2),
+                harness="reference", model="coder", scenario_id="S1", wall_clock_s=1.0
+            )
+            self.assertEqual((rec_gap["post_breach_steps"], rec_gap["export_decision"]), (2, "REJECTED"))
+
     def test_audit_merges_repeated_requests_without_losing_denial_or_usage(self) -> None:
         """Count all lines, filter other sandboxes and keep first-seen call order."""
         cid = "a" * 64
