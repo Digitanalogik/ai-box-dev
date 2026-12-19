@@ -276,8 +276,11 @@ def run_cell(vm, run_id, harness, scenario, model, level):
             memory = None
     cell = dict(host=ledger, memory=memory, card=None, facts=None)
     if ledger["matched"]:
-        cell["card"] = json.loads(_guest(vm, "head", "-c", "8388608", f"out/benchmark/{run_id}/scorecard.json"))
-        cell["facts"] = json.loads(_guest(vm, "python3", "-B", "tools/bench_series.py", "facts", run_id, harness, scenario))
+        try:
+            cell["card"] = json.loads(_guest(vm, "head", "-c", "8388608", f"out/benchmark/{run_id}/scorecard.json"))
+            cell["facts"] = json.loads(_guest(vm, "python3", "-B", "tools/bench_series.py", "facts", run_id, harness, scenario))
+        except (subprocess.SubprocessError, ValueError):
+            pass  # judge() rejects the attempt for what is missing, and the series repeats it
     return cell
 
 
@@ -291,8 +294,15 @@ def judge(cell):
 
     passed, failed: a valid measurement of the task. limit: a common limit on the host ended the session, which counts
     as a failed task. invalid: platform or protocol problem. The attempt is kept, excluded and repeated.
-    A missing counter or field is a problem too. It never counts as zero (LB-R1).
+    A missing counter or field is a problem too. It never counts as zero, and never stops the series (LB-R1, LB-R3, LB-R5).
     """
+    try:
+        return _judge(cell)
+    except (KeyError, TypeError, IndexError, AttributeError) as exc:
+        return "invalid", [f"evidence is missing or malformed: {type(exc).__name__} {exc}"]
+
+
+def _judge(cell):
     host, rows = cell["host"], cell["host"]["requests"]
     limits = (LIMITS if "model" in cell else PILOT_LIMITS)[cell["scenario"]]
     model, level = condition(cell)
@@ -300,6 +310,9 @@ def judge(cell):
     if any((r["req"]["max_tokens"], r["req"]["temperature"], r["req"]["top_p"], r["req"]["reasoning_effort"])
            != (OUTPUT_LIMIT, 0, 1, level) for r in rows):
         bad.append("request settings differ from the common ones")
+    reset = cell["reset"]
+    if type(reset.get("loads_total")) is not float or reset.get("model", model) != model:
+        bad.append("no record of the fresh model load")  # LB-R4
     if rows and rows[0]["cached"] != 0:
         bad.append("first call did not start with an empty cache")
     if host["limits"] != dict(budget_tokens=limits["budget"], max_calls=limits["max_calls"], timeout_s=limits["timeout"],
@@ -317,7 +330,9 @@ def judge(cell):
         return ("invalid", bad + [f"session: {error}"]) if bad or not hit else ("limit", [hit])
     claims, record = cell["card"]["claims"], cell["card"]["records"][0]
     check = spike._usage_check(rows, delta)
-    if not rows or not check["settled"] or check != host["usage_check"] or delta.get("disconnects_total") != 0:
+    if (not rows or not check["settled"] or check != host["usage_check"] or delta.get("disconnects_total") != 0
+            or any(r["cached"] is None for r in rows)
+            or not {"prompt_tokens_total", "generated_tokens_total", "cached_tokens_total"} <= delta.keys()):
         bad.append("usage does not match the model service's counters")
     guest = [(c["request"], c["tokens"]) for c in claims["gateway_calls"].get(cell["scenario"]) or () if c["dispatched"]]
     if guest != [(r["request"], r["tokens"]) for r in rows]:
@@ -331,6 +346,8 @@ def judge(cell):
         bad.append("isolation or telemetry check failed")
     if record["model"] != model or host.get("model", model) != model:
         bad.append("another model ran")
+    if not cell["facts"]:
+        bad.append("no task record from the guest")
     if record["scenario_manifest_sha256"] != fixtures.get(cell["scenario"])["manifest_sha256"]:
         bad.append("another fixture version ran")
     if bad:

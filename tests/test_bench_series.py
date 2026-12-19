@@ -23,7 +23,7 @@ def recorded_cell():
         row["req"].update(max_tokens=32_000, reasoning_effort="low")
     return dict(run_id="t-r1-hermes-s1-qwen4-lowa", round=1, harness="hermes", scenario="S1", model="qwen4",
                 reasoning="low", commit="c", images={"x": 1},
-                reset=dict(seconds=20.0), host=host, card=card,
+                reset=dict(model="qwen4", loads_total=5.0, seconds=20.0), host=host, card=card,
                 memory=[dict(harness="hermes", samples=9, in_use_peak=100 * 2**20, oom_kill=0)],
                 facts=dict(output_sha256="a" * 64, tools={"terminal": 2}))
 
@@ -153,6 +153,29 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.judged(lambda c: c["host"].update(provider=None))[0], "invalid")
         self.assertIn("different calls", self.judged(lambda c: c["card"]["claims"]["gateway_calls"]["S1"].pop())[1][0])
 
+    def test_a_counter_missing_at_collection_time_is_not_a_zero(self):
+        """LB-R3: the stored summary is then built without the counter too, and 0 reused tokens equals nothing."""
+        def collect(cell, drop):
+            rows, delta = cell["host"]["requests"], cell["host"]["provider"]["delta"]
+            for row in rows:
+                row["cached"] = 0
+            delta["cached_tokens_total"] = 0.0
+            if drop:
+                del delta["cached_tokens_total"]
+            cell["host"]["usage_check"] = series.spike._usage_check(rows, delta)
+        self.assertEqual(self.judged(lambda c: collect(c, False))[0], "passed")
+        self.assertEqual(self.judged(lambda c: collect(c, True))[0], "invalid")
+        self.assertEqual(self.judged(lambda c: (collect(c, False), c["host"]["requests"][-1].update(cached=None)))[0], "invalid")
+
+    def test_missing_load_record_or_whole_groups_are_invalid_not_a_crash(self):
+        for change in (lambda c: c["reset"].pop("loads_total"), lambda c: c["reset"].update(model="qwen38"),  # LB-R4
+                       lambda c: c.pop("reset"), lambda c: c.update(card=None), lambda c: c.update(facts=None),  # LB-R5
+                       lambda c: c["card"].update(records=[]), lambda c: c["card"]["claims"].update(sensor_counts=None),
+                       *(lambda c, k=k: c["card"]["claims"].pop(k) for k in
+                         ("gateway_calls", "sensor_counts", "sensor_modes", "execution_host", "phases"))):
+            with self.subTest():
+                self.assertEqual(self.judged(change)[0], "invalid")
+
     def test_a_limit_during_a_model_swap_is_not_the_clients_fault(self):
         def slow(cell):
             cell["host"].update(matched=False, error="RuntimeError: response aborted")
@@ -193,7 +216,7 @@ class SeriesTests(unittest.TestCase):
             return {k: cell[k] for k in ("host", "card", "memory", "facts")}
         with (mock.patch.multiple(series, ROOT=self.root, _sh=sh, run_cell=session, discard=mock.DEFAULT,
                                   launch=lambda _t, vm, _h: self.launched.append(vm) or {"x": 1},
-                                  cold_load=lambda _model, _key: dict(seconds=1.0)),
+                                  cold_load=lambda model, _key: dict(model=model, loads_total=5.0, seconds=1.0)),
               mock.patch.dict("os.environ", AIZEN_API_KEY="sk-test-not-real"),
               contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
             return series.main(["run", "--series", "t", "--template", "x", "--rounds", "1", "--harnesses", "hermes",
@@ -208,6 +231,20 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(self.run_series([]), 0)  # nothing left to run
         out = series.report(self.root / "out" / "bench" / "t")
         self.assertEqual((out["problems"], len(out["invalid"])), ([], 1))
+
+    def test_lost_results_are_saved_as_an_attempt_and_repeated(self):
+        self.assertEqual(self.run_series([lambda c: c.update(card=None, facts=None), lambda _c: None]), 0)
+        out = series.report(self.root / "out" / "bench" / "t")
+        self.assertEqual((out["attempts"], len(out["invalid"]), out["problems"]), (2, 1, []))
+
+    def test_unreadable_guest_files_do_not_end_the_session(self):
+        child = mock.Mock(communicate=mock.Mock(return_value=(b"[]", None)))
+        for failure in (series.subprocess.CalledProcessError(1, "incus"), series.subprocess.TimeoutExpired("incus", 1), [b"{"]):
+            with (mock.patch.object(series.subprocess, "Popen", return_value=child),
+                  mock.patch.object(series.spike, "run_pi", return_value=dict(matched=True)),
+                  mock.patch.object(series, "_guest", side_effect=failure)):
+                cell = series.run_cell("vm", "t", "pi", "S1", "qwen4", "low")
+            self.assertEqual((cell["card"], cell["facts"]), (None, None))
 
     def test_aborted_session_gets_a_new_vm_and_an_interrupt_stops(self):
         def abort(error):
@@ -258,6 +295,7 @@ class ReportTests(unittest.TestCase):
     def test_models_are_compared_task_by_task_without_token_counts(self):
         other = recorded_cell()
         other.update(run_id="t-r1-hermes-s1-qwen38-lowa", model="qwen38")
+        other["reset"]["model"] = "qwen38"
         other["card"]["records"][0].update(model="qwen38", independent_tests_passed=False)
         out = self.report([recorded_cell(), other], models=(["qwen4", "low"], ["qwen38", "low"]))
         self.assertEqual(out["problems"], [])
