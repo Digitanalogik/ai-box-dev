@@ -339,7 +339,7 @@ class DockerfileSecurityTests(unittest.TestCase):
         for hid, off in (("pi", '{"compaction":{"enabled":false}}'), ("hermes", '"compression": {"enabled": False}'),
                          ("opencode", '"compaction": {"auto": false, "background": false}'),
                          ("goose", "GOOSE_AUTO_COMPACT_THRESHOLD=0"), ("deepseek", "auto: false"),
-                         ("vibe", "auto_compact_threshold = 107072"),  # cannot be off; the latest start
+                         ("vibe", "auto_compact_threshold = 99072"),  # cannot be off; leaves room for 32,000
                          ("cline", '"compactionStrategy": "off"')):
             self.assertIn(off, text[hid], hid)
 
@@ -468,9 +468,10 @@ class DockerfileSecurityTests(unittest.TestCase):
         self.assertEqual(config["agent_max_output_tokens"], CHAT_OUTPUT_LIMIT)
         self.assertEqual(config["compaction_max_output_tokens"], CHAT_OUTPUT_LIMIT)
         # One declared context for every Chat client (owner decision 2026-12-19). Vibe 3.2.7 always
-        # summarizes at some point, and window - 24,000 is the latest start it accepts (bounds.py).
+        # summarizes at some point and sends at most window - summary start as max_tokens
+        # (_completion.py, _request_config), so the start must leave room for the common limit.
         model = config["models"][0]
-        self.assertEqual((model["max_context_length"], model["auto_compact_threshold"]), (131072, 131072 - 24000))
+        self.assertEqual((model["max_context_length"], model["auto_compact_threshold"]), (131072, 131072 - CHAT_OUTPUT_LIMIT))
         self.assertTrue(config["strict_config"])
         self.assertFalse(config["enable_subagents"] or config["enable_background_processes"])
         # The key name is referenced, never assigned (I1).

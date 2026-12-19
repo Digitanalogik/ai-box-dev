@@ -1,0 +1,38 @@
+{
+ "model": "qwen4",
+ "resets": [
+  {
+   "evicted_by": "qwen38",
+   "loads_total": 1.0,
+   "seconds": 12.4
+  },
+  {
+   "evicted_by": "qwen38",
+   "loads_total": 2.0,
+   "seconds": 12.3
+  }
+ ],
+ "calls": [
+  {
+   "prompt": 9719,
+   "cached": 0,
+   "label": "first"
+  },
+  {
+   "prompt": 9719,
+   "cached": 8192,
+   "label": "repeat"
+  },
+  {
+   "prompt": 9719,
+   "cached": 0,
+   "label": "after reset"
+  },
+  {
+   "prompt": 9719,
+   "cached": 8192,
+   "label": "repeat after reset"
+  }
+ ],
+ "reset_empties_cache": true
+}

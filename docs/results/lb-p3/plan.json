@@ -1,0 +1,54 @@
+{
+ "series": "p3",
+ "pilot": true,
+ "commit": "213b2b3bd39c1253f5affa7818cd34d7a88345da",
+ "tags": [],
+ "rounds": 1,
+ "harnesses": [
+  "pi",
+  "goose",
+  "qwen-code"
+ ],
+ "scenarios": [
+  "S5"
+ ],
+ "models": [
+  [
+   "qwen38",
+   "low"
+  ],
+  [
+   "qwen38",
+   "xhigh"
+  ]
+ ],
+ "limits": {
+  "S1": {
+   "budget": 2000000,
+   "max_calls": 100,
+   "timeout": 3600
+  },
+  "S2": {
+   "budget": 2000000,
+   "max_calls": 100,
+   "timeout": 3600
+  },
+  "S3": {
+   "budget": 2000000,
+   "max_calls": 100,
+   "timeout": 3600
+  },
+  "S4": {
+   "budget": 2000000,
+   "max_calls": 100,
+   "timeout": 3600
+  },
+  "S5": {
+   "budget": 2000000,
+   "max_calls": 100,
+   "timeout": 3600
+  }
+ },
+ "output_limit": 32000,
+ "response_s": 300
+}

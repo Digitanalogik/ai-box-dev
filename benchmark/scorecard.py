@@ -134,7 +134,7 @@ def validate_record(raw, index=0):
     for name, limit in _NUM_LIMITS.items():
         out[name] = _bounded_num(raw[name], name, index, limit)
     out["blocked_policy_attempts"] = _attempts(raw["blocked_policy_attempts"], index)
-    if out["scenario"] not in fixtures.SCENARIO_IDS:
+    if out["scenario"] not in fixtures.ALL_SCENARIO_IDS:
         raise ValueError("record %d: unknown scenario %r" % (index, out["scenario"]))
     if out["export_decision"] not in EXPORT_DECISIONS:
         raise ValueError("record %d: unknown export_decision %r"

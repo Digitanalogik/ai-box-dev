@@ -231,9 +231,13 @@ RELAY_HARNESSES = ("pi", "hermes", "opencode", "goose", "deepseek", "vibe", "cli
 # Per-task limits of the standard series. A larger task raises them on the command line, and
 # the host ledger records the values used. The budget reserves one token per request byte.
 BUDGET_TOKENS, MAX_CALLS, TIMEOUT_S = 200_000, 32, 600
+# Models of the host service and the thinking levels each accepts (ADR-0007). Runs without thinking are left out.
+# To compare another model, add it here.
+MODELS = {"qwen4": ("low", "high", "xhigh"), "qwen38": ("low", "medium", "xhigh")}
+RESPONSE_S = 300  # longest single reply; the gateway waits a little longer, so the host decides
 
 
-def _pi_guest(run_id, scenarios, harness="pi", budget=BUDGET_TOKENS, timeout=TIMEOUT_S):
+def _pi_guest(run_id, scenarios, harness="pi", budget=BUDGET_TOKENS, timeout=TIMEOUT_S, model="qwen4"):
     """Private, one-run gateway endpoint. Stdout carries only framed requests."""
     import threading
     from http.server import BaseHTTPRequestHandler
@@ -288,8 +292,8 @@ def _pi_guest(run_id, scenarios, harness="pi", budget=BUDGET_TOKENS, timeout=TIM
             threading.Thread(target=relay.serve_forever, daemon=True).start()
             base = f"out/benchmark/{run_id}/scorecard"
             outcome = run_benchmark(BenchmarkConfig(
-                base + ".json", base + ".html", harness=harness, data_class="internal", model="qwen4",
-                upstream_model="qwen4", pi_socket=path, seccheck=True, timeout_s=timeout, budget_tokens=budget,
+                base + ".json", base + ".html", harness=harness, data_class="internal", model=model,
+                upstream_model=model, pi_socket=path, seccheck=True, timeout_s=timeout, budget_tokens=budget,
                 run_id=run_id, scenarios=scenarios))
             relay.shutdown()
     # Reconcile the same sanitized, ID-deduplicated measurements we publish.
@@ -299,13 +303,16 @@ def _pi_guest(run_id, scenarios, harness="pi", budget=BUDGET_TOKENS, timeout=TIM
     print("done " + json.dumps(calls), flush=True)
 
 
-def _qwen_body(raw, limits):
+def _qwen_body(raw, limits, model="qwen4", reasoning=None):
+    """Rebuild the request for the model the operator chose. A reasoning level overrides the client's, like sampling."""
     from gateway.server import BENCHMARK_SAMPLING, strict_json_loads, rebuild_openai, scan_and_redact_body
     request = strict_json_loads(raw)
-    if request.get("model") != "qwen4":
+    if request.get("model") != model:
         raise ValueError("unexpected model")
     body, cap = rebuild_openai(request, limits)
-    body.update(model="qwen4", max_tokens=cap, **BENCHMARK_SAMPLING)
+    body.update(model=model, max_tokens=cap, **BENCHMARK_SAMPLING)
+    if reasoning is not None:
+        body["reasoning_effort"] = reasoning
     if body.get("stream"):
         body["stream_options"] = {"include_usage": True}
     body, findings, _ = scan_and_redact_body(body)
@@ -344,12 +351,13 @@ ENGINE = {"vllm:prompt_tokens_total": "prompt_tokens_total", "vllm:prefix_cache_
           "radiance:client_disconnect_total": "disconnects_total"}
 
 
-def _fleet(key):
-    """qwen4 counters and gauges from the service's Prometheus page, plus its health state.
+def _fleet(key, model="qwen4"):
+    """The model's counters and gauges from the service's Prometheus page, plus its health state.
     Engine counters are exact per model and count every client, cut calls included."""
     text, out = (_radiance("/metrics", key) or b"").decode("utf-8", "replace"), {}
-    pairs = re.findall(r'(?m)^radiance_fleet_(\w+)\{model="qwen4"\} ([0-9.eE+-]+)$', text)
-    for name, reason, value in re.findall(r'(?m)^((?:radiance|vllm):\w+)\{model_name="qwen4",engine="0"'
+    label = re.escape(model)
+    pairs = re.findall(rf'(?m)^radiance_fleet_(\w+)\{{model="{label}"\}} ([0-9.eE+-]+)$', text)
+    for name, reason, value in re.findall(rf'(?m)^((?:radiance|vllm):\w+)\{{model_name="{label}",engine="0"'
                                           r'(?:,finished_reason="(\w{1,16})")?\} ([0-9.eE+-]+)$', text):
         if name in ENGINE or (reason and name == "vllm:request_success_total"):
             pairs.append((ENGINE.get(name) or f"requests_{reason}_total", value))
@@ -359,23 +367,23 @@ def _fleet(key):
         except ValueError:
             continue
     try:
-        out["state"] = str(json.loads(_radiance("/health", key) or b"{}")["models"]["qwen4"])[:16]
+        out["state"] = str(json.loads(_radiance("/health", key) or b"{}")["models"][model])[:16]
     except (ValueError, KeyError, TypeError):
         out["state"] = None
     return out
 
 
-def _provider(key, before):
+def _provider(key, before, name="qwen4"):
     """Session view of the model service: identity it reports, and counter deltas.
     Self-reported by the service. A failure here never costs the reconciled calls."""
     try:
-        after = _fleet(key)
+        after = _fleet(key, name)
         # /props can load a cold model. Keep counter deltas even when identity
         # is unavailable, including final telemetry after an interrupted run.
         model, props = {}, {}
         if after.get("state") == "resident":
-            model = json.loads(_radiance("/v1/models/qwen4", key) or b"{}")
-            props = json.loads(_radiance("/props?model=qwen4", key) or b"{}")
+            model = json.loads(_radiance(f"/v1/models/{name}", key) or b"{}")
+            props = json.loads(_radiance(f"/props?model={name}", key) or b"{}")
         settings = props.get("default_generation_settings") or {}
         sampling = settings.get("params") or {}
         return dict(
@@ -431,17 +439,22 @@ def _admit_run_vm(name, env):
         raise ValueError(f"refusing {name}: need a running ephemeral VM with a root disk and no NIC")
 
 
-def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_CALLS, timeout=TIMEOUT_S):
+def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_CALLS, timeout=TIMEOUT_S,
+           scenarios=None, model="qwen4", reasoning=None):
     """Host only. The operator names the VM; Incus must show a disposable, networkless guest.
-    No destinations, commands or provider headers come from the VM."""
+    No destinations, commands or provider headers come from the VM. `scenarios` overrides `suite`.
+    `reasoning` is the thinking level sent with every request. None leaves it to the client and the service."""
     import hashlib, http.client, select, signal, threading
-    from benchmark.runner import _scenario_task_id
+    from benchmark.runner import _scenario_task_id, parse_scenarios
     from gateway.server import StreamSniffer, load_config, prompt_cache_state, provider_details
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", run_id):
         raise ValueError("invalid run ID")
     if harness not in RELAY_HARNESSES:
         raise ValueError("invalid harness")
-    scenarios = ("S1", "S2", "S3", "S4") if suite else ("S1",)
+    if model not in MODELS or reasoning not in (None, *MODELS[model]):
+        raise ValueError("invalid model or reasoning level")
+    selected = parse_scenarios(scenarios) if scenarios else None
+    scenarios = selected or (("S1", "S2", "S3", "S4") if suite else ("S1",))
     tasks = {_scenario_task_id(run_id, harness, s): s for s in scenarios}
     limits = load_config()["limits"]
     key = os.environ.get("AIZEN_API_KEY")
@@ -454,7 +467,7 @@ def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_
            "--", "timeout", str((timeout + 60) * len(tasks)), "env", "-u", "LOCAL_AI_API_KEY",
            "DOCKER_HOST=unix:///var/run/docker.sock", "python3", "-Bu", "tools/m2_d1_spike.py",
            "pi", "--guest", "--harness", harness, "--run-id", run_id, "--budget-tokens", str(budget),
-           "--timeout-s", str(timeout)] + (["--suite"] if suite else [])
+           "--timeout-s", str(timeout), "--model", model] + (["--scenarios", *selected] if selected else ["--suite"] if suite else [])
     seen, rows, before, inflight, failure = set(), [], None, None, None
     remaining = dict.fromkeys(tasks, budget)
     line_limit = 1024 + 64 * max_calls * len(tasks)  # the guest's last line lists every call in under 64 bytes
@@ -490,7 +503,7 @@ def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_
                         or child.wait(timeout=10) != 0):
                     raise RuntimeError("guest and host audit mismatch")
                 break
-            match = re.fullmatch(rb"(bmk-[a-z-]{1,16}-s[1-4]-[a-f0-9]{12}) ([a-f0-9-]{36}) ([0-9]{1,7})\n", header)
+            match = re.fullmatch(rb"(bmk-[a-z-]{1,16}-s[1-5]-[a-f0-9]{12}) ([a-f0-9-]{36}) ([0-9]{1,7})\n", header)
             if not match:
                 raise RuntimeError("guest closed or invalid frame")
             task, rid, size = (x.decode() for x in match.groups())
@@ -500,15 +513,15 @@ def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_
             raw = child.stdout.read(int(size))
             if len(raw) != int(size):
                 raise EOFError("short request")
-            body, reserve, stream = _qwen_body(raw, limits)
+            body, reserve, stream = _qwen_body(raw, limits, model, reasoning)
             if reserve > remaining[task]:
                 raise ValueError("host token limit")
             if before is None:  # first admitted call: the service's state before any dispatch
-                before = _fleet(key)
+                before = _fleet(key, model)
             start = time.monotonic()
             inflight = dict(scenario=tasks[task], request=hashlib.sha256(rid.encode()).hexdigest()[:16],
                             relayed_bytes=0, ttft_ms=None, req=_request_meta(body), cache_state="unknown")
-            conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=115)
+            conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=RESPONSE_S)
             try:
                 conn.request("POST", "/v1/chat/completions", body,
                              {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
@@ -521,7 +534,7 @@ def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_
                 sniff, data, first = StreamSniffer("openai"), bytearray(), None
                 while part := resp.read1(8192):
                     data.extend(part)
-                    if (len(data) > limits["max_response_bytes"] or time.monotonic()-start > 115
+                    if (len(data) > limits["max_response_bytes"] or time.monotonic()-start > RESPONSE_S
                             or key.encode() in data[-len(part)-len(key):] or select.select([child.stdout], [], [], 0)[0]):
                         raise RuntimeError("response aborted")
                     if stream:
@@ -572,9 +585,9 @@ def run_pi(run_id, suite, vm, harness="pi", budget=BUDGET_TOKENS, max_calls=MAX_
         child.stdout.close()
     if failure is not None and inflight is not None:
         time.sleep(1)  # let the service count the dropped call before its counters are read
-    provider = _provider(key, before) if before is not None else None
-    ledger = dict(run_id=run_id, harness=harness, matched=failure is None, requests=rows, gpu_samples=len(samples),
-                  limits=dict(budget_tokens=budget, max_calls=max_calls, timeout_s=timeout),
+    provider = _provider(key, before, model) if before is not None else None
+    ledger = dict(run_id=run_id, harness=harness, model=model, reasoning=reasoning, matched=failure is None, requests=rows, gpu_samples=len(samples),
+                  limits=dict(budget_tokens=budget, max_calls=max_calls, timeout_s=timeout, response_s=RESPONSE_S),
                   provider=provider, gpu_sample_interval_ms=200,
                   usage_check=_usage_check(rows, provider["delta"]) if provider and "delta" in provider else None,
                   gpu_busy_mean_pct=round(statistics.mean(a for a, _ in samples), 2) if samples else None,
@@ -603,8 +616,14 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     pi = sub.add_parser("pi", help="Chat harness with seccheck and host Qwen4 in the offline lab")
     pi.add_argument("--run-id", required=True)
-    pi.add_argument("--suite", action="store_true")
+    pick = pi.add_mutually_exclusive_group()
+    pick.add_argument("--suite", action="store_true", help="S1-S4 in one session (default: S1 alone)")
+    pick.add_argument("--scenarios", nargs="+", choices=("S1", "S2", "S3", "S4", "S5"),
+                      help="these scenarios in one session; S5 runs only when named here")
     pi.add_argument("--harness", choices=RELAY_HARNESSES, default="pi")
+    pi.add_argument("--model", choices=tuple(MODELS), default="qwen4")
+    pi.add_argument("--reasoning", help="thinking level for every request, one of the model's own "
+                    + "; ".join(f"{m}: {', '.join(levels)}" for m, levels in MODELS.items()))
     pi.add_argument("--vm", default="", help="host: running ephemeral run VM, e.g. local:ib-01")
     pi.add_argument("--budget-tokens", type=_int_in(1, 10_000_000), default=BUDGET_TOKENS,
                     help="per task, on gateway and host (default: %(default)s)")
@@ -623,11 +642,11 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     if args.cmd == "pi":
         if args.guest:
-            return _pi_guest(args.run_id, ("S1", "S2", "S3", "S4") if args.suite else ("S1",), args.harness,
-                             args.budget_tokens, args.timeout_s)
+            return _pi_guest(args.run_id, tuple(args.scenarios or ()) or (("S1", "S2", "S3", "S4") if args.suite else ("S1",)),
+                             args.harness, args.budget_tokens, args.timeout_s, args.model)
         try:
             print(json.dumps(run_pi(args.run_id, args.suite, args.vm, args.harness, args.budget_tokens,
-                                    args.max_calls, args.timeout_s), indent=2))
+                                    args.max_calls, args.timeout_s, args.scenarios, args.model, args.reasoning), indent=2))
         except SessionAborted as exc:
             print(json.dumps(exc.ledger, indent=2))
             raise SystemExit(f"session aborted, usage not settled: {exc}") from None

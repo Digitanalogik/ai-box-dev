@@ -17,7 +17,7 @@ wrappers only add their pinned harness package and telemetry-disabling env.
 
 ## 1. Wrapper Contract
 
-[ADR-0005](../../docs/adr/0005-common-chat-output-limit.md) sets the tagged Chat comparison at **32,000 output tokens per call**. Every Chat wrapper below declares it under [M3.19](../../docs/ROADMAP.md#56-tagged-harness-benchmark); Qwen Code applies the same limit when M3.14 integrates. Rebuild changed images and verify each request in S1.
+[ADR-0005](../../docs/adr/0005-common-chat-output-limit.md) sets the tagged Chat comparison at **32,000 output tokens per call**. Every Chat wrapper below requests it, as the [rehearsal](../../docs/results/lb-setup-2026-12-19.md) checked on every call. Rebuild changed images and verify each request in S1. [build_images.sh](../../reviews/live-benchmark/build_images.sh) builds all eight.
 
 | Harness | Image | Binary | `requires_responses_api` |
 |---|---|---|---|
@@ -260,9 +260,10 @@ through `api_key_env_var` so the value never touches disk, caps each
 completion at 32,000 output tokens in a declared 131,072-token context
 (Vibe refuses anything below 13,334), and disables telemetry and update
 checks, which Vibe documents as the fully offline contract.
-Vibe cannot turn automatic summaries off. The
-config moves their start from the default 71,072 tokens to 107,072, the
-latest Vibe accepts for this window, and caps a summary at 32,000 tokens.
+Vibe cannot turn automatic summaries off, and it lowers every output limit to
+the window minus the summary start. The config starts summaries at 99,072
+tokens, the latest start that still sends `max_tokens` 32,000. The earlier
+107,072 sent 24,000. A summary is capped at 32,000 tokens.
 `output_limit_retries = 0` surfaces a cut-off answer as outcome `length`
 instead of silent retries. Check startup traffic in the NIC-less VM and
 reconcile gateway calls, host dispatches and provider usage before the

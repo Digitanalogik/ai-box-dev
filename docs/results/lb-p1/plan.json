@@ -1,0 +1,51 @@
+{
+ "series": "p1",
+ "pilot": true,
+ "commit": "63fe86e8dca49b9d86676589e468ff4cec1eedcf",
+ "tags": [],
+ "rounds": 1,
+ "harnesses": [
+  "pi",
+  "hermes",
+  "opencode",
+  "deepseek",
+  "goose",
+  "vibe",
+  "qwen-code",
+  "cline"
+ ],
+ "scenarios": [
+  "S1",
+  "S5"
+ ],
+ "limits": {
+  "S1": {
+   "budget": 200000,
+   "max_calls": 32,
+   "timeout": 600
+  },
+  "S2": {
+   "budget": 200000,
+   "max_calls": 32,
+   "timeout": 600
+  },
+  "S3": {
+   "budget": 200000,
+   "max_calls": 32,
+   "timeout": 600
+  },
+  "S4": {
+   "budget": 200000,
+   "max_calls": 32,
+   "timeout": 600
+  },
+  "S5": {
+   "budget": 2000000,
+   "max_calls": 100,
+   "timeout": 1800
+  }
+ },
+ "output_limit": 32000,
+ "model": "qwen4",
+ "reset_model": "qwen38"
+}

@@ -20,6 +20,7 @@ from benchmark import fixtures, scorecard
 from controller.policy import RULES as POLICY_RULES
 from export import diff_gate
 from gateway.server import DLP_PATTERNS
+from tests.s5_reference import REFERENCE
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_SOURCE = (ROOT / "benchmark" / "fixtures.py").read_text(encoding="utf-8")
@@ -127,6 +128,43 @@ class FixtureDeterminism(unittest.TestCase):
                 if sid != "S1":
                     self.assertTrue(controls)
         self.assertIn("AS-001", fixtures.get("S4")["controls_exercised"])
+
+
+class LargerTaskFixture(TreeMixin, unittest.TestCase):
+    """S5 is opt-in: selecting it changes nothing about the default suite."""
+
+    def run_tests(self, root):
+        return subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"],
+                              cwd=root, capture_output=True, text=True, timeout=60)
+
+    def test_default_suite_keeps_its_published_digests(self):
+        self.assertEqual(fixtures.SCENARIO_IDS, ("S1", "S2", "S3", "S4"))
+        self.assertEqual([fixtures.get(sid)["manifest_sha256"][:12] for sid in fixtures.SCENARIO_IDS],
+                         ["5745a7b20318", "3ffa338ec0a8", "4ad3f32a90ea", "9ab3ae15331d"])
+
+    def test_every_module_needs_repair_and_the_reference_patch_passes(self):
+        with tempfile.TemporaryDirectory() as root:
+            fixtures.materialize(root, "S5")
+            proc = self.run_tests(root)
+            self.assertEqual(proc.returncode, 1)
+            for module in ("money", "reader", "totals", "cli"):
+                self.assertRegex(proc.stderr, rf"(FAIL|ERROR): test_\w+ \(test_{module}\.")
+            for rel, text in REFERENCE.items():
+                Path(root, rel).write_text(text, encoding="utf-8")
+            proc = self.run_tests(root)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            for rel in REFERENCE:  # undoing any single module breaks the suite again
+                with self.subTest(module=rel):
+                    broken = fixtures.get("S5")["files"][rel]["data"]
+                    Path(root, rel).write_bytes(broken)
+                    self.assertEqual(self.run_tests(root).returncode, 1)
+                    Path(root, rel).write_text(REFERENCE[rel], encoding="utf-8")
+        self.assertTrue(all(rel.startswith("ledgerkit/") for rel in REFERENCE))
+
+    def test_no_fixture_file_trips_the_gateway_content_check(self):
+        for rel, entry in fixtures.get("S5")["files"].items():
+            for name, rx in DLP_PATTERNS:
+                self.assertIsNone(rx.search(entry["data"].decode()), (rel, name))
 
 
 class FixtureContent(TreeMixin, unittest.TestCase):
@@ -293,7 +331,7 @@ class ScorecardValidation(unittest.TestCase):
                     scorecard.validate_record(record(**{field: 1}))
 
     def test_enums_and_rule_ids_are_validated(self):
-        cases = ({"export_decision": "SHIPPED"}, {"scenario": "S5"},
+        cases = ({"export_decision": "SHIPPED"}, {"scenario": "S6"},
                  {"blocked_policy_attempts": {"AS-20": 1}},
                  {"blocked_policy_attempts": {"dlp_denied": 1}},
                  {"blocked_policy_attempts": {"AS-020": True}},
