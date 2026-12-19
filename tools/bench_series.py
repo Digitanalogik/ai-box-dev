@@ -24,12 +24,14 @@ from benchmark import fixtures  # noqa: E402
 from tools import m2_d1_spike as spike  # noqa: E402
 
 MODELS = spike.MODELS
-DEFAULT_MODELS = ("qwen4:low", "qwen38:low")
+DEFAULT_MODELS = tuple(f"{model}:{','.join(levels)}" for model, levels in MODELS.items())  # the full matrix
 ROSTER = ("pi", "hermes", "opencode", "deepseek", "goose", "vibe", "qwen-code", "cline")
 OUTPUT_LIMIT = 32_000
-STANDARD = dict(budget=spike.BUDGET_TOKENS, max_calls=spike.MAX_CALLS, timeout=spike.TIMEOUT_S)
-# Identical for every harness. S5 needs more calls, and the budget counts every resent prompt.
-LIMITS = {**dict.fromkeys(fixtures.SCENARIO_IDS, STANDARD), "S5": dict(budget=2_000_000, max_calls=100, timeout=1800)}
+# One set of limits for every harness, model, level and task. They only stop a runaway: the slowest thinking level must
+# not run into them (ADR-0007). The budget counts every resent prompt.
+LIMITS = dict.fromkeys(fixtures.ALL_SCENARIO_IDS, dict(budget=2_000_000, max_calls=100, timeout=3600))
+PILOT_LIMITS = {**dict.fromkeys(fixtures.SCENARIO_IDS, dict(budget=200_000, max_calls=32, timeout=600)),
+                "S5": dict(budget=2_000_000, max_calls=100, timeout=1800)}  # p1 and p2, before ADR-0007
 ATTEMPTS = "abc"
 GUEST = "/root/p21"
 # Tool names the pinned clients offer. Any other name the model proposes is counted as "other".
@@ -291,7 +293,7 @@ def judge(cell):
     as a failed task. invalid: platform or protocol problem. The attempt is kept, excluded and repeated.
     """
     host, rows = cell["host"], cell["host"]["requests"]
-    limits = LIMITS[cell["scenario"]]
+    limits = (LIMITS if "model" in cell else PILOT_LIMITS)[cell["scenario"]]
     model, level = condition(cell)
     bad = []
     if any((r["req"]["max_tokens"], r["req"]["temperature"], r["req"]["top_p"], r["req"]["reasoning_effort"])
@@ -299,8 +301,8 @@ def judge(cell):
         bad.append("request settings differ from the common ones")
     if rows and rows[0]["cached"] != 0:
         bad.append("first call did not start with an empty cache")
-    common = dict(budget_tokens=limits["budget"], max_calls=limits["max_calls"], timeout_s=limits["timeout"])
-    if host["limits"] != common | (dict(response_s=spike.RESPONSE_S) if "model" in cell else {}):
+    if host["limits"] != dict(budget_tokens=limits["budget"], max_calls=limits["max_calls"], timeout_s=limits["timeout"],
+                              **(dict(response_s=spike.RESPONSE_S) if "model" in cell else {})):
         bad.append("limits differ from the plan")
     if not host["matched"]:
         error = host.get("error") or ""

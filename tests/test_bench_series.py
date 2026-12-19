@@ -18,7 +18,7 @@ RESULTS = Path(__file__).resolve().parent.parent / "docs" / "results"
 def recorded_cell():
     """A live Hermes S1 whose first call was cold, with today's output limit, reply limit and thinking level."""
     host, card = (json.loads((RESULTS / f"hc-q4-hermes-s1-01{suffix}.json").read_text()) for suffix in ("-host", ""))
-    host["limits"] = dict(budget_tokens=200_000, max_calls=32, timeout_s=600, response_s=300)
+    host["limits"] = dict(budget_tokens=2_000_000, max_calls=100, timeout_s=3600, response_s=300)
     for row in host["requests"]:
         row["req"].update(max_tokens=32_000, reasoning_effort="low")
     return dict(run_id="t-r1-hermes-s1-qwen4-lowa", round=1, harness="hermes", scenario="S1", model="qwen4",
@@ -37,15 +37,18 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual((set(positions.values()), set(pairs.values())), ({times}, {times}))
             self.assertEqual((len(positions), len(pairs)), (n * n, n * (n - 1)))
 
-    def test_both_models_share_each_task_and_the_first_one_alternates_by_round(self):
+    def test_full_matrix_alternates_models_and_moves_the_start_each_round(self):
         pairs = series.conditions(series.DEFAULT_MODELS)
+        self.assertEqual(pairs, [["qwen4", "low"], ["qwen38", "low"], ["qwen4", "high"], ["qwen38", "medium"],
+                                 ["qwen4", "xhigh"], ["qwen38", "xhigh"]])
         rows = series.schedule(series.ROSTER, fixtures.ALL_SCENARIO_IDS, 3, pairs)
-        self.assertEqual((len(rows), set(Counter(rows).values())), (240, {1}))
-        self.assertEqual([row[2:] for row in rows[:4]], [("S1", "qwen4", "low"), ("S1", "qwen38", "low"),
-                                                         ("S2", "qwen4", "low"), ("S2", "qwen38", "low")])
-        self.assertEqual(rows[80][2:], ("S1", "qwen38", "low"))
+        self.assertEqual((len(rows), set(Counter(rows).values())), (720, {1}))
+        self.assertEqual([rows[240 * r][3:] for r in range(3)], [("qwen4", "low"), ("qwen38", "low"), ("qwen4", "high")])
+        repeats = sum(a[3] == b[3] for a, b in zip(rows, rows[1:]))
+        self.assertLessEqual(repeats, 2)  # only where a round starts can a model follow itself
+        self.assertTrue(all(len(series.cell_name("bench12", *row)) < 40 for row in rows))
         self.assertEqual(set(series.ROSTER), set(series.spike.RELAY_HARNESSES))
-        self.assertEqual({json.dumps(series.LIMITS[s]) for s in fixtures.SCENARIO_IDS}, {json.dumps(series.STANDARD)})
+        self.assertEqual(len({json.dumps(limits) for limits in series.LIMITS.values()}), 1)
 
     def test_models_and_levels_are_lists(self):
         self.assertEqual(series.conditions(["qwen38:medium"]), [["qwen38", "medium"]])
@@ -118,7 +121,7 @@ class VerdictTests(unittest.TestCase):
                 ("request settings", lambda c: c.update(reasoning="high")),
                 ("another model", lambda c: c["card"]["records"][0].update(model="qwen38")),
                 ("limits differ", lambda c: c["host"]["limits"].update(response_s=115)),
-                ("limits differ", lambda c: c["host"]["limits"].update(budget_tokens=2_000_000)),
+                ("limits differ", lambda c: c["host"]["limits"].update(budget_tokens=200_000)),
                 ("counters", lambda c: c["host"]["provider"]["delta"].update(prompt_tokens_total=1.0)),
                 ("reloaded", lambda c: c["host"]["provider"]["delta"].update(loads_total=1.0)),
                 ("sensor", lambda c: claims(c)["sensor_counts"]["S1"].update(dropped=1)),
@@ -133,14 +136,14 @@ class VerdictTests(unittest.TestCase):
     def test_agent_outcomes_stay_in_the_results(self):
         self.assertEqual(self.judged(lambda c: c["card"]["records"][0].update(
             independent_tests_passed=False, export_decision="HOLD"))[0], "failed")
-        status, notes = self.judged(lambda c: c["card"]["claims"]["phases"]["S1"].update(harness_exited=1e6))
+        status, notes = self.judged(lambda c: c["card"]["claims"]["phases"]["S1"].update(harness_exited=1e7))
         self.assertEqual((status, notes), ("failed", ["time limit"]))
 
         def stopped(calls):
             return lambda cell: cell["host"].update(
                 matched=False, error="ValueError: invalid task, repeated request or call limit",
-                requests=(cell["host"]["requests"] * 6)[:calls])
-        self.assertEqual(self.judged(stopped(32)), ("limit", ["call limit"]))
+                requests=(cell["host"]["requests"] * 20)[:calls])
+        self.assertEqual(self.judged(stopped(100)), ("limit", ["call limit"]))
         self.assertEqual(self.judged(stopped(5))[0], "invalid")  # below the limit it is a relay fault
 
 

@@ -128,9 +128,10 @@ class Service:
         return self.data.read(size)
 
     def read1(self, size=-1):
-        if self.slow:  # one event at a time
-            time.sleep(SLOW_S / 60)
-            return self.data.readline() + self.data.readline()
+        if self.slow:  # one event at a time, and the end of the stream right after the last one
+            event = self.data.readline() + self.data.readline()
+            time.sleep(SLOW_S / 60 if event else 0)
+            return event
         return self.read(size)
 
     def close(self):
