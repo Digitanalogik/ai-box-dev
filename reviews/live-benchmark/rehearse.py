@@ -67,6 +67,8 @@ class Service:
         elif path == "/metrics":
             # Radiance keeps the load counts, and starts a model's token counters at zero on every load.
             data = "".join(f'radiance_fleet_loads_total{{model="{m}"}} {n}\n' for m, n in cls.loads.items())
+            if cls.resident:
+                data += f'radiance:client_disconnect_total{{model_name="{cls.resident}",engine="0"}} 0\n'
             for name, value in cls.counters.items():
                 reason = f',finished_reason="{name}"' if name in REASONS else ""
                 data += (f'vllm:{"request_success" if reason else name}_total{{model_name="{cls.resident}",engine="0"{reason}}} '

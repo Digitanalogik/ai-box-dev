@@ -108,7 +108,7 @@ incus config device remove agent-sandbox-bench-01 eth0
 incus config device add agent-sandbox-bench-01 eth0 none
 sh reviews/live-benchmark/build_images.sh agent-sandbox-bench-01 ARCHIVE_DIR
 # 2. Rehearsal with scripted replies. No GPU.
-python3 -B reviews/live-benchmark/rehearse.py run --series dry5 --pilot --rounds 1 --template agent-sandbox-bench-01
+python3 -B reviews/live-benchmark/rehearse.py run --series NEW --pilot --rounds 1 --template agent-sandbox-bench-01
 # 3. Check the models, then smoke test S1 from any clean commit. Reserve the GPU first.
 python3 -B tools/bench_series.py probe > out/bench/model-check.json
 python3 -B tools/bench_series.py run --series smoke1 --pilot --rounds 1 --scenarios S1 --template agent-sandbox-bench-01

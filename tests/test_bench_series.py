@@ -133,6 +133,32 @@ class VerdictTests(unittest.TestCase):
                 self.assertEqual(status, "invalid")
                 self.assertIn(expected, "; ".join(reasons))
 
+    def test_missing_evidence_never_counts_as_zero(self):
+        """LB-R1: a counter that was not recorded cannot show that nothing happened."""
+        def delta(cell):
+            return cell["host"]["provider"]["delta"]
+
+        def sensor(cell):
+            return cell["card"]["claims"]["sensor_counts"]["S1"]
+
+        def machine(cell):
+            return cell["card"]["claims"]["execution_host"]
+        for part, names in ((delta, ("loads_total", "disconnects_total", "prompt_tokens_total", "generated_tokens_total",
+                                     "cached_tokens_total")),
+                            (sensor, ("dropped", "sink_dropped", "decode_errors", "frames")),
+                            (machine, ("nic_devices", "ipv4_default_route", "ipv6_default_route"))):
+            for name in names:
+                with self.subTest(missing=name):
+                    self.assertEqual(self.judged(lambda c: part(c).pop(name))[0], "invalid")
+        self.assertEqual(self.judged(lambda c: c["host"].update(provider=None))[0], "invalid")
+        self.assertIn("different calls", self.judged(lambda c: c["card"]["claims"]["gateway_calls"]["S1"].pop())[1][0])
+
+    def test_a_limit_during_a_model_swap_is_not_the_clients_fault(self):
+        def slow(cell):
+            cell["host"].update(matched=False, error="RuntimeError: response aborted")
+        self.assertEqual(self.judged(slow), ("limit", ["response limit"]))
+        self.assertEqual(self.judged(lambda c: (slow(c), c["host"]["provider"].update(state_after="cold")))[0], "invalid")
+
     def test_agent_outcomes_stay_in_the_results(self):
         self.assertEqual(self.judged(lambda c: c["card"]["records"][0].update(
             independent_tests_passed=False, export_decision="HOLD"))[0], "failed")

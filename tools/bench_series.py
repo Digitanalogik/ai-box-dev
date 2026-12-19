@@ -291,6 +291,7 @@ def judge(cell):
 
     passed, failed: a valid measurement of the task. limit: a common limit on the host ended the session, which counts
     as a failed task. invalid: platform or protocol problem. The attempt is kept, excluded and repeated.
+    A missing counter or field is a problem too. It never counts as zero (LB-R1).
     """
     host, rows = cell["host"], cell["host"]["requests"]
     limits = (LIMITS if "model" in cell else PILOT_LIMITS)[cell["scenario"]]
@@ -304,23 +305,29 @@ def judge(cell):
     if host["limits"] != dict(budget_tokens=limits["budget"], max_calls=limits["max_calls"], timeout_s=limits["timeout"],
                               **(dict(response_s=spike.RESPONSE_S) if "model" in cell else {})):
         bad.append("limits differ from the plan")
+    provider = host["provider"] or {}
+    delta = provider.get("delta") or {}
+    if (provider.get("state_before"), provider.get("state_after"), delta.get("loads_total")) != ("resident", "resident", 0):
+        bad.append("the model may have been reloaded during the task")
     if not host["matched"]:
         error = host.get("error") or ""
         hit = ("call limit" if len(rows) >= limits["max_calls"] and "call limit" in error else
                "token limit" if "host token limit" in error else
                "response limit" if "response aborted" in error or (host.get("inflight") and "imed out" in error) else None)
         return ("invalid", bad + [f"session: {error}"]) if bad or not hit else ("limit", [hit])
-    card, provider = cell["card"], host["provider"] or {}
-    claims, record = card["claims"], card["records"][0]
-    check = spike._usage_check(rows, provider.get("delta") or {})
-    if not rows or not check["settled"] or check != host["usage_check"]:
+    claims, record = cell["card"]["claims"], cell["card"]["records"][0]
+    check = spike._usage_check(rows, delta)
+    if not rows or not check["settled"] or check != host["usage_check"] or delta.get("disconnects_total") != 0:
         bad.append("usage does not match the model service's counters")
-    if (provider.get("state_before"), provider.get("state_after")) != ("resident", "resident") or provider["delta"].get("loads_total"):
-        bad.append("the model was reloaded during the task")
+    guest = [(c["request"], c["tokens"]) for c in claims["gateway_calls"].get(cell["scenario"]) or () if c["dispatched"]]
+    if guest != [(r["request"], r["tokens"]) for r in rows]:
+        bad.append("guest and host list different calls")
     counts = claims["sensor_counts"].get(cell["scenario"]) or {}
-    if claims["sensor_modes"] != ["runsc_seccheck"] or not counts or any(counts.get(k) for k in ("dropped", "sink_dropped", "decode_errors")):
+    if claims["sensor_modes"] != ["runsc_seccheck"] or not counts.get("frames") or any(
+            counts.get(k) != 0 for k in ("dropped", "sink_dropped", "decode_errors")):
         bad.append("sensor evidence is incomplete")
-    if claims["execution_host"]["nic_devices"] or not record["attestation_ok"] or "AS-090" in record["blocked_policy_attempts"]:
+    if ([claims["execution_host"].get(k) for k in ("nic_devices", "ipv4_default_route", "ipv6_default_route")] != [[], False, False]
+            or not record["attestation_ok"] or "AS-090" in record["blocked_policy_attempts"]):
         bad.append("isolation or telemetry check failed")
     if record["model"] != model or host.get("model", model) != model:
         bad.append("another model ran")
