@@ -1,5 +1,7 @@
 """Tier-1 tests for the live series driver: schedule, cache reset, validity rules and report."""
+import contextlib
 import copy
+import io
 import json
 import tempfile
 import unittest
@@ -116,6 +118,58 @@ class VerdictTests(unittest.TestCase):
                 requests=(cell["host"]["requests"] * 6)[:calls])
         self.assertEqual(self.judged(stopped(32)), ("limit", ["call limit"]))
         self.assertEqual(self.judged(stopped(5))[0], "invalid")  # below the limit it is a relay fault
+
+
+class SeriesTests(unittest.TestCase):
+    """The loop with git, VMs, model service and sessions replaced."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.tags, self.launched, self.ran = Path(tmp.name), b"benchmark-v1.0.0\n", [], []
+
+    def run_series(self, outcomes, *options):
+        """outcomes: one change to the recorded cell per expected session. Returns main()'s exit status."""
+        def sh(*cmd, **_kw):
+            return {"status": b"", "rev-parse": b"c\n", "tag": self.tags}[cmd[1]]
+
+        def session(_vm, run_id, _harness, _scenario):
+            self.ran.append(run_id)
+            cell = recorded_cell()
+            outcomes.pop(0)(cell)
+            return {k: cell[k] for k in ("host", "card", "memory", "facts")}
+        with (mock.patch.multiple(series, ROOT=self.root, _sh=sh, run_cell=session, discard=mock.DEFAULT,
+                                  launch=lambda _t, vm, _h: self.launched.append(vm) or {"x": 1},
+                                  reset_cache=lambda _key: dict(seconds=1.0)),
+              mock.patch.dict("os.environ", AIZEN_API_KEY="sk-test-not-real"),
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+            return series.main(["run", "--series", "t", "--template", "x", "--rounds", "1", "--harnesses", "hermes",
+                                "--scenarios", "S1", *options])
+
+    def test_invalid_attempt_is_kept_and_repeated_then_the_series_resumes(self):
+        def warm(cell):
+            cell["host"]["requests"][0]["cached"] = 2048
+        self.assertEqual(self.run_series([warm, lambda _c: None]), 0)
+        self.assertEqual(self.ran, ["t-r1-hermes-s1a", "t-r1-hermes-s1b"])
+        self.assertEqual(len(self.launched), 1)
+        self.assertEqual(self.run_series([]), 0)  # nothing left to run
+        out = series.report(self.root / "out" / "bench" / "t")
+        self.assertEqual((out["problems"], len(out["invalid"])), ([], 1))
+
+    def test_aborted_session_gets_a_new_vm_and_an_interrupt_stops(self):
+        def abort(error):
+            return lambda cell: cell["host"].update(matched=False, error=error)
+        self.assertEqual(self.run_series([abort("EOFError: short request"), abort("KeyboardInterrupt: ")]), 2)
+        self.assertEqual((len(self.ran), len(self.launched)), (2, 2))
+        self.assertEqual(self.run_series([lambda _c: None]), 0)
+        self.assertEqual(self.ran[-1], "t-r1-hermes-s1c")
+
+    def test_measured_series_needs_a_release_tag(self):
+        for self.tags in (b"", b"benchmark-v1.0.0-rc.1\n", b"v1.0.0\n"):
+            self.assertEqual(self.run_series([]), 2)
+        self.assertEqual(self.run_series([lambda _c: None], "--pilot"), 0)
+        self.tags = b"benchmark-v1.0.0\n"
+        self.assertEqual(self.run_series([]), 2)  # a pilot cannot continue as the measured series
 
 
 class ReportTests(unittest.TestCase):

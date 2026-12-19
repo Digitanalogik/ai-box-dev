@@ -176,8 +176,12 @@ def _guest(vm, *cmd, **kw):
                "DOCKER_HOST=unix:///var/run/docker.sock", *cmd, **kw)
 
 
-def launch(template, vm):
-    """Start a fresh ephemeral copy without a network device and install the committed tree. Returns its digests."""
+def launch(template, vm, harness):
+    """Start a fresh ephemeral copy without a network device and install the committed tree. Returns its digests.
+
+    Reads the image's files once, without starting the harness. Otherwise the first task in each VM would also pay
+    for loading them from disk, and more for a larger image.
+    """
     devices = json.loads(_sh("incus", "query", f"local:/1.0/instances/{template}"))["expanded_devices"]
     if any(dev != {"type": "none"} for name, dev in devices.items() if name != "root"):
         raise Stop(f"template {template} has a device other than its root disk")
@@ -196,6 +200,9 @@ def launch(template, vm):
     images = json.loads(_guest(vm, "cat", "/root/bench-images.json"))
     if images["images_tree"] != _sh("git", "rev-parse", "HEAD:images").decode().strip():
         raise Stop(f"template {template} was built from another images/ tree; rebuild it")
+    for image in (f"agent-sandbox/harness-{harness}:dev", "agent-sandbox/verifier:dev"):
+        _guest(vm, "docker", "run", "--rm", "--network=none", "--read-only", "--user=0", "--entrypoint=/usr/bin/find", image,
+               "/", "-xdev", "-type", "f", "-exec", "cat", "{}", "+")
     return images
 
 
@@ -288,9 +295,10 @@ def run_series(args):
     if _sh("git", "status", "--porcelain"):
         raise Stop("commit or remove local changes first")
     head = _sh("git", "rev-parse", "HEAD").decode().strip()
-    tags = _sh("git", "tag", "--points-at", "HEAD", "--list", "benchmark-v*").decode().split()
+    tags = [t for t in _sh("git", "tag", "--points-at", "HEAD").decode().split()
+            if re.fullmatch(r"benchmark-v\d+\.\d+\.\d+", t)]
     if not args.pilot and not tags:
-        raise Stop("a measured series runs from a benchmark-v* tag; use --pilot for a trial")
+        raise Stop("a measured series runs from a benchmark-vX.Y.Z tag; use --pilot for a trial")
     out = ROOT / "out" / "bench" / args.series
     out.mkdir(parents=True, exist_ok=True)
     plan = dict(series=args.series, pilot=args.pilot, commit=head, tags=tags, rounds=args.rounds,
@@ -311,7 +319,7 @@ def run_series(args):
             for letter in ATTEMPTS[len(done):]:
                 if owner != (number, harness):
                     discard(vm)
-                    owner, images = None, launch(args.template, vm)
+                    owner, images = None, launch(args.template, vm, harness)
                     owner = (number, harness)
                 reset, run_id, started = reset_cache(key), base + letter, time.time()
                 cell = dict(run_id=run_id, round=number, harness=harness, scenario=scenario, commit=head,
@@ -323,6 +331,8 @@ def run_series(args):
                       f"({len(cell['host']['requests'])} calls, {time.time() - started:.0f} s)", flush=True)
                 if not cell["host"]["matched"]:
                     owner = None  # an interrupted session can leave its sandbox running
+                    if "KeyboardInterrupt" in (cell["host"].get("error") or ""):
+                        raise Stop("interrupted; the same command resumes")
                 if cell["status"] != "invalid":
                     break
             else:
