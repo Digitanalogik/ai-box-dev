@@ -260,9 +260,10 @@ through `api_key_env_var` so the value never touches disk, caps each
 completion at 32,000 output tokens in a declared 131,072-token context
 (Vibe refuses anything below 13,334), and disables telemetry and update
 checks, which Vibe documents as the fully offline contract.
-Vibe cannot turn automatic summaries off. The
-config moves their start from the default 71,072 tokens to 107,072, the
-latest Vibe accepts for this window, and caps a summary at 32,000 tokens.
+Vibe cannot turn automatic summaries off, and it lowers every output limit to
+the window minus the summary start. The config starts summaries at 99,072
+tokens, the latest start that still sends `max_tokens` 32,000. The earlier
+107,072 sent 24,000. A summary is capped at 32,000 tokens.
 `output_limit_retries = 0` surfaces a cut-off answer as outcome `length`
 instead of silent retries. Check startup traffic in the NIC-less VM and
 reconcile gateway calls, host dispatches and provider usage before the
