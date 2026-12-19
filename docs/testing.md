@@ -112,13 +112,15 @@ python3 -B reviews/live-benchmark/rehearse.py run --series dry5 --pilot --rounds
 # 3. Check the models, then smoke test S1 from any clean commit. Reserve the GPU first.
 python3 -B tools/bench_series.py probe > out/bench/model-check.json
 python3 -B tools/bench_series.py run --series smoke1 --pilot --rounds 1 --scenarios S1 --template agent-sandbox-bench-01
-# 4. Measured series from the published tag.
+# 4. Measured series from the published tag, in its own checkout. About six hours.
+git clone --branch benchmark-v1.0.0 . ../agent-sandbox-bench-run && cd ../agent-sandbox-bench-run
 python3 -B tools/bench_series.py run --series lb1 --template agent-sandbox-bench-01
 python3 -B tools/bench_series.py report out/bench/lb1 > out/bench/lb1-report.json
 ```
 
 - **Choosing runs.** `--models qwen4:low qwen38:low,medium` picks models and levels, `--harnesses`, `--scenarios` and `--rounds` the rest. `plan` takes the same options and prints the order. A series keeps the plan it started with.
 - **GPU.** The series loads `qwen4` and `qwen38` in turn. It stops if it finds any other model in memory between tasks. Starting one during a task evicts the model in use, which invalidates that attempt.
+- **Own checkout.** The series reads the committed files again for every VM. An edit or commit in its checkout stops it. Let no other benchmark, rehearsal or heavy job run meanwhile, since it would slow the clients down.
 - **Stopping.** Press Ctrl+C. The same command resumes after the last finished task. It removes its own VM, `ab-bench-SERIES`.
 - **Results.** One JSON file per attempt in `out/bench/SERIES/`, without prompts or model output. Copy the folder to `docs/results/`, add checksums and publish the report next to it. The report exits 1 if a task is missing or a stored status differs from its evidence.
 - **Pilot.** Passing S1 admits a client. Check that no client stops at a limit. Change a limit for all clients or for none, before the tag.

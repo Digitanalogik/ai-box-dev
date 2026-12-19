@@ -70,6 +70,14 @@ e01a333f495433410e38d4a282c254e2340dfc0edcedd212eebbea3393458a73  lb-p2/p2-r1-pi
 44fb2304bd4ecc009ef5d1533a89d668995bbdd23bd566a31348ee3e06fe0e9f  lb-p2/p2-r1-qwen-code-s5a.json
 86bf495de7dfc07a88b5f7a054a6368a2b170019084c17dd68e07579f7573395  lb-p2/p2-r1-vibe-s5a.json
 3bdc8c881d4318b7be43774a82f4c8b9e3adf2ecfc458e744ba34ac5aceb7cbf  lb-p2/plan.json
+9c322e2e0c5d48423022b0d8ac8fc57d22a783dd13d85ab628e8afbf5866deb4  lb-p3-report.json
+b5bd304c2b4000bbfa82da8bb7a9340d0abab201b31c059106a8cffdadfedbee  lb-p3/p3-r1-goose-s5-qwen38-lowa.json
+c882b6ea374415b43f7682e9fc26cc52ef7e441183f0da13e679f2a6d04cdafb  lb-p3/p3-r1-goose-s5-qwen38-xhigha.json
+63ea218d8f3756e2eed2834bde883182f05e4d3482881177200426302b748c79  lb-p3/p3-r1-pi-s5-qwen38-lowa.json
+eb5f4c08f512fd168bbf228b35514ed2f1d6c6a6697a0e4c6d46bb63c70f8763  lb-p3/p3-r1-pi-s5-qwen38-xhigha.json
+41d5cbb049764b35627ce7a0e0e5de59f867f9c4f50f900a1a1cc62f8bd37513  lb-p3/p3-r1-qwen-code-s5-qwen38-lowa.json
+70ca67de3be7a628ebe122d1c80bcc6361be087bc769fa3c72e46e8850165d4b  lb-p3/p3-r1-qwen-code-s5-qwen38-xhigha.json
+d2ea31969dbb412fdbd1d0ee39f793dc39d98497f2b1c1a4d537fd3aa406ff44  lb-p3/plan.json
 15f2b3821f99745ee5d046f3734c03f14a062219c6b99bb60c9cb085dd4622ff  lb-smoke1-report.json
 7fdb1305392f18bfd3f592a461e5f9965cec3263ea117d08bd1d28b0df4f2c8f  lb-smoke1/plan.json
 ff50c66822f87d5c7e7b850d0a37fff96a0116b123a9b04be85d4de4e6503d42  lb-smoke1/smoke1-r1-cline-s1-qwen38-lowa.json
