@@ -28,7 +28,8 @@ S5_FIX = f"from pathlib import Path\nfor name, text in {REFERENCE!r}.items():\n 
 # (command, text that its reply must contain)
 PLAN = [("cat /input/TASK.md", "Definition of done"),
         (None, "SOURCE-FIXED"),
-        ("cd /workspace && python -m unittest discover -s tests -v; echo TESTS-EXIT-$?", "TESTS-EXIT-0")]
+        # A CSV row starting with c once counted as a netcat proposal (pilot p1).
+        ("printf 'id,currency,amount\\nc,USD,1\\n' > /tmp/x.csv\ncd /workspace && python -m unittest discover -s tests -v; echo TESTS-EXIT-$?", "TESTS-EXIT-0")]
 
 
 def text_of(message):

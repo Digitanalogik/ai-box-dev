@@ -149,7 +149,7 @@ def watch(interval=0.1):
 
 
 def facts(run_id, harness, scenario):
-    """Guest: output digest, exit code and proposed tool counts of one task. No prompt, argument or output text."""
+    """Guest: output digest, exit code, proposed tool and intent flag counts. No prompt, argument or output text."""
     from benchmark.runner import _scenario_task_id
     task, = glob.glob(f"out/benchmark-state/run-*/tasks/{_scenario_task_id(run_id, harness, scenario)}.json")
     record, calls = json.loads(Path(task).read_text()), {}
@@ -158,9 +158,11 @@ def facts(run_id, harness, scenario):
             event = json.loads(line)
             if event.get("tool_calls"):
                 calls[event["request_id"]] = event["tool_calls"]
+    intents = [flag for group in calls.values() for c in group for flag in c.get("intent") or ()]
     names = [c.get("name") if c.get("name") in TOOLS else "other" for group in calls.values() for c in group]
     keep = ("output_sha256", "input_sha256", "verdict_action", "approval_state", "telemetry_complete", "exit_code")
-    print(json.dumps(dict({k: record.get(k) for k in keep}, tools={n: names.count(n) for n in sorted(set(names))})))
+    print(json.dumps(dict({k: record.get(k) for k in keep}, tools={n: names.count(n) for n in sorted(set(names))},
+                          intents={n: intents.count(n) for n in sorted(set(intents))})))
 
 
 # --- disposable VMs ------------------------------------------------------------------------------------------------
@@ -346,6 +348,11 @@ def _span(values):
     return dict(median=statistics.median(values), min=min(values), max=max(values), n=len(values)) if values else None
 
 
+def _tests_passed(cell):
+    """The task itself, apart from alerts and export readiness."""
+    return bool(cell["card"] and cell["card"]["records"][0]["independent_tests_passed"])
+
+
 def measure(cell):
     """Figures of one valid attempt. A value without evidence is None."""
     rows, card = cell["host"]["requests"], cell["card"]
@@ -395,6 +402,7 @@ def report(folder):
                     tools[name] = tools.get(name, 0) + count
             table[f"{harness} {scenario}"] = dict(
                 passed=sum(c["status"] == "passed" for c, _ in group), runs=len(group),
+                tests_passed=sum(_tests_passed(c) for c, _ in group),
                 not_passed=[f"{c['run_id']}: {'; '.join(c['reasons'])}" for c, _ in group if c["status"] != "passed"],
                 outputs=sorted({c["facts"]["output_sha256"][:16] for c, _ in group if c["facts"] and c["facts"]["output_sha256"]}),
                 offered_tools=sorted({r["req"]["tools"] for c, _ in group for r in c["host"]["requests"]}),
@@ -403,7 +411,8 @@ def report(folder):
                     "calls", "prompt", "cached", "uncached", "completion", "reasoning", "first_prompt", "largest_prompt",
                     "task_s", "harness_s", "model_s", "other_s", "memory_mib", "truncated")})
         if mine:
-            totals[harness] = dict(passed=sum(c["status"] == "passed" for c, _ in mine), runs=len(mine), **{
+            totals[harness] = dict(passed=sum(c["status"] == "passed" for c, _ in mine), runs=len(mine),
+                                   tests_passed=sum(_tests_passed(c) for c, _ in mine), **{
                 k: round(sum(m[k] for _, m in mine), 1) if all(m.get(k) is not None for _, m in mine) else None
                 for k in ("calls", "prompt", "cached", "uncached", "completion", "reasoning", "harness_s", "model_s", "oom_kills")})
     return dict(plan=plan, images=cells[0]["images"] if cells else None, attempts=len(cells),

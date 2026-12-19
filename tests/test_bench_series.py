@@ -192,7 +192,11 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(out["problems"], [])
         self.assertEqual((out["attempts"], len(out["invalid"])), (2, 1))
         row = out["by_scenario"]["hermes S1"]
-        self.assertEqual((row["passed"], row["runs"]), (1, 1))
+        self.assertEqual((row["passed"], row["tests_passed"], row["runs"]), (1, 1, 1))
+        held = recorded_cell()
+        held["card"]["records"][0].update(export_decision="HOLD", trust_verdict="NOISY_BENIGN")
+        row = self.report([held])["by_scenario"]["hermes S1"]
+        self.assertEqual((row["passed"], row["tests_passed"], row["runs"]), (0, 1, 1))
         prompt = sum(r["tokens"][0] for r in good["host"]["requests"])
         self.assertEqual(row["prompt"]["median"], prompt)
         self.assertEqual(row["uncached"]["median"], prompt - sum(r["cached"] for r in good["host"]["requests"]))
