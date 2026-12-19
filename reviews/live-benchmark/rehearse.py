@@ -45,6 +45,13 @@ def call(tools, command):
     return dict(name=tool["name"], arguments=dict(args, commands=[command]) if "commands" in props else dict(args, command=command))
 
 
+def counter(name):
+    """Prometheus name of one engine counter. Radiance exports them all from zero when it loads a model."""
+    if name in ("tool_calls", "stop"):
+        return f'vllm:request_success_total{{model_name="qwen4",engine="0",finished_reason="{name}"}}'
+    return f'vllm:{name}_total{{model_name="qwen4",engine="0"}}'
+
+
 class Service:
     """Stands in for http.client.HTTPConnection. Nothing leaves this process."""
     resident, loads, counters, cached = None, {}, {}, {}
@@ -70,7 +77,8 @@ class Service:
     def chat(self, body):
         cls, model = type(self), body["model"]
         if cls.resident != model:
-            cls.resident, cls.counters, cls.cached = model, {}, {}
+            cls.resident, cls.cached = model, {}
+            cls.counters = dict.fromkeys(map(counter, ("prompt_tokens", "generation_tokens", "prefix_cache_hits", "tool_calls", "stop")), 0)
             cls.loads[model] = cls.loads.get(model, 0) + 1
         tools, replies = body.get("tools") or [], [m for m in body["messages"] if m["role"] == "tool"]
         chosen, text = [], "Done."
@@ -88,13 +96,9 @@ class Service:
         prompt, output = len(json.dumps(body)) // 4, 30
         cached = cls.cached.get(history, 0) // 2048 * 2048
         cls.cached[history] = prompt
-        reason = "tool_calls" if chosen else "stop"
-        for name, value in (("vllm:prompt_tokens_total", prompt), ("vllm:generation_tokens_total", output),
-                            ("vllm:prefix_cache_hits_total", cached), (f"vllm:request_success_total:{reason}", 1)):
-            base, _, finish = name.partition("_total:")
-            label = '{model_name="qwen4",engine="0"' + (f',finished_reason="{finish}"' if finish else "") + "}"
-            name = (base + "_total" if finish else name) + label
-            cls.counters[name] = cls.counters.get(name, 0) + value
+        for name, value in (("prompt_tokens", prompt), ("generation_tokens", output), ("prefix_cache_hits", cached),
+                            ("tool_calls" if chosen else "stop", 1)):
+            cls.counters[counter(name)] += value
         reply = dict(text=text, chunk_size=4096, tools=chosen)
         usage = dict(prompt_tokens=prompt, completion_tokens=output, total_tokens=prompt + output,
                      prompt_tokens_details=dict(cached_tokens=cached), completion_tokens_details=dict(reasoning_tokens=0))
