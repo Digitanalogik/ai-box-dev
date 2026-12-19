@@ -7,11 +7,13 @@ Everything else is real: bench_series.py, the host relay, the NIC-less VM, gViso
 verifier and export check. The service holds one model at a time, counts loads and tokens as Radiance does, and drops
 its prompt cache on a swap. Its replies solve S1-S5 through the harness's own shell tool and read every tool reply,
 so an error shown to the model ends the session. Usage and timings are invented. Never compare them.
+REHEARSE_SLOW_S=N stretches the last reply of every task over N seconds, to find clients that give up on slow models.
 """
 import io
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -46,29 +48,29 @@ def call(tools, command):
     return dict(name=tool["name"], arguments=dict(args, commands=[command]) if "commands" in props else dict(args, command=command))
 
 
-def counter(name):
-    """Prometheus name of one engine counter. Radiance exports them all from zero when it loads a model."""
-    if name in ("tool_calls", "stop"):
-        return f'vllm:request_success_total{{model_name="qwen4",engine="0",finished_reason="{name}"}}'
-    return f'vllm:{name}_total{{model_name="qwen4",engine="0"}}'
+SLOW_S = float(os.environ.get("REHEARSE_SLOW_S", 0))
+TOTALS, REASONS = ("prompt_tokens", "generation_tokens", "prefix_cache_hits"), ("tool_calls", "stop")
 
 
 class Service:
     """Stands in for http.client.HTTPConnection. Nothing leaves this process."""
-    resident, loads, counters, cached = None, {}, {}, {}
+    resident, loads, counters, cached = None, dict.fromkeys(bench_series.MODELS, 0), {}, {}
 
     def __init__(self, *_args, **_kwargs):
-        self.status, self.mime = 200, "application/json"
+        self.status, self.slow, self.mime = 200, False, "application/json"
 
     def request(self, method, path, body=None, headers=None):
         cls = type(self)
         if path == "/health":
-            names = ("qwen4", "qwen38", "swift-qwen4-df2")
+            names = (*bench_series.MODELS, "swift-qwen4-df2")
             data = json.dumps(dict(status="ok", models={n: "resident" if n == cls.resident else "cold" for n in names}))
         elif path == "/metrics":
-            data = f'radiance_fleet_loads_total{{model="qwen4"}} {cls.loads.get("qwen4", 0)}\n'
-            if cls.resident == "qwen4":
-                data += "".join(f"{name} {value}\n" for name, value in cls.counters.items())
+            # Radiance keeps the load counts, and starts a model's token counters at zero on every load.
+            data = "".join(f'radiance_fleet_loads_total{{model="{m}"}} {n}\n' for m, n in cls.loads.items())
+            for name, value in cls.counters.items():
+                reason = f',finished_reason="{name}"' if name in REASONS else ""
+                data += (f'vllm:{"request_success" if reason else name}_total{{model_name="{cls.resident}",engine="0"{reason}}} '
+                         f"{value}\n")
         elif path != "/v1/chat/completions":
             data = "{}"
         else:
@@ -79,8 +81,11 @@ class Service:
         cls, model = type(self), body["model"]
         if cls.resident != model:
             cls.resident, cls.cached = model, {}
-            cls.counters = dict.fromkeys(map(counter, ("prompt_tokens", "generation_tokens", "prefix_cache_hits", "tool_calls", "stop")), 0)
-            cls.loads[model] = cls.loads.get(model, 0) + 1
+            cls.counters = dict.fromkeys(TOTALS + REASONS, 0)
+            cls.loads[model] += 1
+        if body.get("reasoning_effort") not in (None, *bench_series.MODELS[model]):
+            self.status = 400
+            return "{}"
         tools, replies = body.get("tools") or [], [m for m in body["messages"] if m["role"] == "tool"]
         chosen, text = [], "Done."
         if tools:
@@ -99,8 +104,9 @@ class Service:
         cls.cached[history] = prompt
         for name, value in (("prompt_tokens", prompt), ("generation_tokens", output), ("prefix_cache_hits", cached),
                             ("tool_calls" if chosen else "stop", 1)):
-            cls.counters[counter(name)] += value
-        reply = dict(text=text, chunk_size=4096, tools=chosen)
+            cls.counters[name] += value
+        self.slow = SLOW_S > 0 and bool(tools) and len(replies) == len(PLAN)
+        reply = dict(text="Checking. " * 60 if self.slow else text, chunk_size=10 if self.slow else 4096, tools=chosen)
         usage = dict(prompt_tokens=prompt, completion_tokens=output, total_tokens=prompt + output,
                      prompt_tokens_details=dict(cached_tokens=cached), completion_tokens_details=dict(reasoning_tokens=0))
         if body.get("stream"):
@@ -121,7 +127,11 @@ class Service:
     def read(self, size=-1):
         return self.data.read(size)
 
-    read1 = read
+    def read1(self, size=-1):
+        if self.slow:  # one event at a time
+            time.sleep(SLOW_S / 60)
+            return self.data.readline() + self.data.readline()
+        return self.read(size)
 
     def close(self):
         pass

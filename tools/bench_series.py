@@ -1,15 +1,15 @@
-"""Run and report the live harness benchmark (docs/harness-benchmark.md, ADR-0006).
+"""Run and report the live harness benchmark (docs/harness-benchmark.md, ADR-0006, ADR-0007).
 
   python3 -B tools/bench_series.py plan                              schedule and limits, offline
-  python3 -B tools/bench_series.py probe > FILE                      does a model swap empty the prompt cache?
+  python3 -B tools/bench_series.py probe > FILE                      cache, context, thinking levels and speed per model
   python3 -B tools/bench_series.py run --series lb1 --template VM    measured series, from a benchmark tag
   python3 -B tools/bench_series.py run --series p1 --pilot ...       same steps from any clean commit
   python3 -B tools/bench_series.py report DIR > FILE                 recompute every figure from the cell files
 
-`run` gives every harness and round a fresh NIC-less VM and every task its own session. Before each task it loads
-another model and then qwen4 again, so no task starts with a warm prompt cache. One JSON file per attempt goes to
-out/bench/SERIES/. A repeated command continues where the series stopped. The host key comes from AIZEN_API_KEY.
-`watch` and `facts` are the guest side.
+--models takes one entry per model with its thinking levels: --models qwen4:low,high qwen38:low,medium,xhigh.
+Every client runs every task with each model and level in turn, in the same VM. The model is loaded afresh before each
+task, so no task starts with a warm prompt cache. One JSON file per attempt goes to out/bench/SERIES/. A repeated
+command continues where the series stopped. The host key comes from AIZEN_API_KEY. `watch` and `facts` are the guest side.
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ if str(ROOT) not in sys.path:
 from benchmark import fixtures  # noqa: E402
 from tools import m2_d1_spike as spike  # noqa: E402
 
-MODEL, RESET_MODEL = "qwen4", "qwen38"
+MODELS = spike.MODELS
+DEFAULT_MODELS = ("qwen4:low", "qwen38:low")
 ROSTER = ("pi", "hermes", "opencode", "deepseek", "goose", "vibe", "qwen-code", "cline")
 OUTPUT_LIMIT = 32_000
 STANDARD = dict(budget=spike.BUDGET_TOKENS, max_calls=spike.MAX_CALLS, timeout=spike.TIMEOUT_S)
@@ -51,30 +52,59 @@ def williams(n):
     return rows + [row[::-1] for row in rows] if n % 2 else rows
 
 
-def schedule(harnesses, scenarios, rounds):
-    """[(round, harness, scenario)]. Each harness finishes its scenarios before the next one starts."""
+def conditions(entries):
+    """[[model, level]] from entries such as qwen38:low,medium. Alternates models, since each swap empties the cache."""
+    chosen = {}
+    for entry in entries:
+        model, _, levels = entry.partition(":")
+        levels = levels.split(",")
+        if model not in MODELS or model in chosen or len(set(levels)) != len(levels) or not set(levels) <= set(MODELS[model]):
+            raise Stop(f"invalid --models entry {entry!r}; available: "
+                       + " ".join(f"{m}:{','.join(v)}" for m, v in MODELS.items()))
+        chosen[model] = levels
+    return [[m, levels[i]] for i in range(max(map(len, chosen.values()))) for m, levels in chosen.items() if i < len(levels)]
+
+
+def schedule(harnesses, scenarios, rounds, pairs):
+    """[(round, harness, scenario, model, level)]. Each harness finishes its tasks before the next one starts. The
+    model that goes first changes every round."""
     rows = williams(len(harnesses))
-    return [(r + 1, harnesses[i], s) for r in range(rounds) for i in rows[r % len(rows)] for s in scenarios]
+    return [(r + 1, harnesses[i], s, *pair) for r in range(rounds) for i in rows[r % len(rows)] for s in scenarios
+            for pair in pairs[r % len(pairs):] + pairs[:r % len(pairs)]]
+
+
+def label(model, level):
+    return f"{model}-{level}" if level else model
+
+
+def cell_name(series, number, harness, scenario, model, level):
+    return f"{series}-r{number}-{harness}-{scenario.lower()}-{label(model, level)}"
 
 
 # --- model service -------------------------------------------------------------------------------------------------
 
-def _chat(model, key, content="hello", max_tokens=16):
-    """One small request, which also loads the model. Returns the usage the service reported."""
-    conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=300)
+def _chat(model, key, content="hello", max_tokens=16, level=None):
+    """One small request, which also loads the model. Returns status, usage and speed as the service reported them."""
+    body = dict(model=model, messages=[dict(role="user", content=content)], max_tokens=max_tokens, temperature=0)
+    conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=spike.RESPONSE_S)
+    started = time.monotonic()
     try:
-        conn.request("POST", "/v1/chat/completions",
-                     json.dumps(dict(model=model, messages=[dict(role="user", content=content)],
-                                     max_tokens=max_tokens, temperature=0)),
+        conn.request("POST", "/v1/chat/completions", json.dumps(body | ({"reasoning_effort": level} if level else {})),
                      {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         resp = conn.getresponse()
-        data = resp.read(1 << 20)
+        data = resp.read(1 << 22)
         if resp.status != 200:
-            raise Stop(f"{model} answered {resp.status}")
-        usage = json.loads(data)["usage"]
-        return dict(prompt=usage["prompt_tokens"], cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"))
+            return dict(status=resp.status)
+        reply = json.loads(data)
     finally:
         conn.close()
+    usage, timings = reply["usage"], reply.get("timings") or {}
+    speed = timings["predicted_n"] / timings["predicted_ms"] * 1000 if timings.get("predicted_ms") else None
+    return dict(status=200, prompt=usage["prompt_tokens"], completion=usage["completion_tokens"],
+                cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+                reasoning=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                finish=reply["choices"][0].get("finish_reason"), tokens_per_s=speed and round(speed, 1),
+                seconds=round(time.monotonic() - started, 1))
 
 
 def loaded(key):
@@ -86,33 +116,44 @@ def loaded(key):
     return {name: state for name, state in states.items() if state != "cold"}
 
 
-def reset_cache(key):
-    """Evict qwen4 with a request to another model, then load it again. Never evicts a model it did not expect."""
+def cold_load(model, key):
+    """Load the model afresh, which empties its prompt cache. If it is already in memory, another benchmark model
+    evicts it first. A model outside the table is never evicted."""
     started = time.monotonic()
-    if foreign := set(loaded(key)) - {MODEL, RESET_MODEL}:
+    held = loaded(key)
+    if foreign := set(held) - set(MODELS):
         raise Stop(f"the GPU is in use: {', '.join(sorted(foreign))}")
-    loads = spike._fleet(key).get("loads_total")
-    for model in (RESET_MODEL, MODEL):
-        _chat(model, key)
-        if (now := loaded(key)) != {model: "resident"}:
-            raise Stop(f"expected only {model} in memory, found {now}")
-    after = spike._fleet(key).get("loads_total")
+    loads = spike._fleet(key, model).get("loads_total")
+    steps = ([next(m for m in MODELS if m != model)] if model in held else []) + [model]
+    for name in steps:
+        if (status := _chat(name, key)["status"]) != 200:
+            raise Stop(f"{name} answered {status}")
+        if (now := loaded(key)) != {name: "resident"}:
+            raise Stop(f"expected only {name} in memory, found {now}")
+    after = spike._fleet(key, model).get("loads_total")
     if loads is None or after != loads + 1:
-        raise Stop(f"{MODEL} was not loaded exactly once ({loads} -> {after})")
-    return dict(evicted_by=RESET_MODEL, loads_total=after, seconds=round(time.monotonic() - started, 1))
+        raise Stop(f"{model} was not loaded exactly once ({loads} -> {after})")
+    return dict(model=model, requests=steps, loads_total=after, seconds=round(time.monotonic() - started, 1))
 
 
 def probe(key):
-    """Show that the reset works: the same long prompt is cold, then reused, then cold again after a swap."""
-    prompt = "Reply with the word ok.\n" + "".join(f"Line {i}: synthetic filler for a cache check.\n" for i in range(700))
-    out = dict(model=MODEL, resets=[reset_cache(key)], calls=[])
-    for label in ("first", "repeat"):
-        out["calls"].append(dict(_chat(MODEL, key, prompt), label=label))
-    out["resets"].append(reset_cache(key))
-    for label in ("after reset", "repeat after reset"):
-        out["calls"].append(dict(_chat(MODEL, key, prompt), label=label))
-    cached = [c["cached"] for c in out["calls"]]
-    out["reset_empties_cache"] = cached[0] == 0 and cached[2] == 0 and bool(cached[1]) and bool(cached[3])
+    """For every model: does a fresh load empty the cache, how large is the context, what does each level do?"""
+    text = "Reply with the word ok.\n" + "".join(f"Line {i}: synthetic filler for a cache check.\n" for i in range(700))
+    puzzle = ("Three friends split a bill of 127.40 euros. Ann pays twice as much as Bo, and Cy pays 10 euros more than "
+              "Bo. The tip is 5 percent on top, split equally. How much does each pay in total? Answer in one line.")
+    out = {}
+    for model in MODELS:
+        loads, calls = [cold_load(model, key)], [_chat(model, key, text) for _ in range(2)]
+        loads.append(cold_load(model, key))
+        calls += [_chat(model, key, text) for _ in range(2)]
+        cached = [c["cached"] for c in calls]
+        levels = {str(level): _chat(model, key, puzzle, 8000, level)
+                  for level in (None, "none", *sorted({x for v in MODELS.values() for x in v}))}
+        seen = spike._provider(key, spike._fleet(key, model), model)
+        out[model] = dict({k: seen.get(k) for k in ("model_file", "max_model_len", "n_ctx", "total_slots", "defaults")},
+                          loads=loads, same_prompt=calls, levels=levels,
+                          fresh_load_empties_cache=cached[0] == 0 == cached[2] and bool(cached[1]) and bool(cached[3]),
+                          listed_levels_accepted=all(levels[x]["status"] == 200 for x in MODELS[model]))
     return out
 
 
@@ -214,7 +255,7 @@ def discard(vm):
 
 # --- one task ------------------------------------------------------------------------------------------------------
 
-def run_cell(vm, run_id, harness, scenario):
+def run_cell(vm, run_id, harness, scenario, model, level):
     """One session with one task. Returns the host ledger, scorecard, memory samples and guest facts."""
     limits = LIMITS[scenario]
     sampler = subprocess.Popen(["incus", "exec", "-T", "--cwd", GUEST, f"local:{vm}", "--", "python3", "-B",
@@ -222,7 +263,7 @@ def run_cell(vm, run_id, harness, scenario):
                                stderr=subprocess.DEVNULL)
     try:
         ledger = spike.run_pi(run_id, False, vm, harness, limits["budget"], limits["max_calls"], limits["timeout"],
-                              (scenario,))
+                              (scenario,), model, level)
     except spike.SessionAborted as exc:
         ledger = exc.ledger
     finally:
@@ -238,6 +279,11 @@ def run_cell(vm, run_id, harness, scenario):
     return cell
 
 
+def condition(cell):
+    """(model, thinking level). Pilots p1 and p2 ran qwen4 at the service's default level, before both were recorded."""
+    return cell.get("model", "qwen4"), cell.get("reasoning")
+
+
 def judge(cell):
     """(status, reasons), recomputed from the evidence.
 
@@ -246,13 +292,15 @@ def judge(cell):
     """
     host, rows = cell["host"], cell["host"]["requests"]
     limits = LIMITS[cell["scenario"]]
+    model, level = condition(cell)
     bad = []
     if any((r["req"]["max_tokens"], r["req"]["temperature"], r["req"]["top_p"], r["req"]["reasoning_effort"])
-           != (OUTPUT_LIMIT, 0, 1, None) for r in rows):
+           != (OUTPUT_LIMIT, 0, 1, level) for r in rows):
         bad.append("request settings differ from the common ones")
     if rows and rows[0]["cached"] != 0:
         bad.append("first call did not start with an empty cache")
-    if host["limits"] != dict(budget_tokens=limits["budget"], max_calls=limits["max_calls"], timeout_s=limits["timeout"]):
+    common = dict(budget_tokens=limits["budget"], max_calls=limits["max_calls"], timeout_s=limits["timeout"])
+    if host["limits"] != common | (dict(response_s=spike.RESPONSE_S) if "model" in cell else {}):
         bad.append("limits differ from the plan")
     if not host["matched"]:
         error = host.get("error") or ""
@@ -272,6 +320,8 @@ def judge(cell):
         bad.append("sensor evidence is incomplete")
     if claims["execution_host"]["nic_devices"] or not record["attestation_ok"] or "AS-090" in record["blocked_policy_attempts"]:
         bad.append("isolation or telemetry check failed")
+    if record["model"] != model or host.get("model", model) != model:
+        bad.append("another model ran")
     if record["scenario_manifest_sha256"] != fixtures.get(cell["scenario"])["manifest_sha256"]:
         bad.append("another fixture version ran")
     if bad:
@@ -302,10 +352,13 @@ def run_series(args):
     if not args.pilot and not tags:
         raise Stop("a measured series runs from a benchmark-vX.Y.Z tag; use --pilot for a trial")
     out = ROOT / "out" / "bench" / args.series
-    out.mkdir(parents=True, exist_ok=True)
     plan = dict(series=args.series, pilot=args.pilot, commit=head, tags=tags, rounds=args.rounds,
-                harnesses=args.harnesses, scenarios=args.scenarios, limits=LIMITS, output_limit=OUTPUT_LIMIT,
-                model=MODEL, reset_model=RESET_MODEL)
+                harnesses=args.harnesses, scenarios=args.scenarios, models=conditions(args.models), limits=LIMITS,
+                output_limit=OUTPUT_LIMIT, response_s=spike.RESPONSE_S)
+    cells = schedule(args.harnesses, args.scenarios, args.rounds, plan["models"])
+    if any(len(cell_name(args.series, *c)) >= 40 for c in cells):
+        raise Stop("run IDs would pass 40 characters; choose a shorter series name")
+    out.mkdir(parents=True, exist_ok=True)
     plan_file = out / "plan.json"
     if not plan_file.exists():
         plan_file.write_text(json.dumps(plan, indent=1) + "\n")
@@ -313,8 +366,8 @@ def run_series(args):
         raise Stop(f"{args.series} was started with another plan or commit; choose a new series name")
     vm, owner, images = f"ab-bench-{args.series}", None, None
     try:
-        for number, harness, scenario in schedule(args.harnesses, args.scenarios, args.rounds):
-            base = f"{args.series}-r{number}-{harness}-{scenario.lower()}"
+        for number, harness, scenario, model, level in cells:
+            base = cell_name(args.series, number, harness, scenario, model, level)
             done = [json.loads(p.read_text()) for p in sorted(out.glob(f"{base}?.json"))]
             if any(c["status"] != "invalid" for c in done):
                 continue
@@ -323,10 +376,11 @@ def run_series(args):
                     discard(vm)
                     owner, images = None, launch(args.template, vm, harness)
                     owner = (number, harness)
-                reset, run_id, started = reset_cache(key), base + letter, time.time()
-                cell = dict(run_id=run_id, round=number, harness=harness, scenario=scenario, commit=head,
+                reset, run_id, started = cold_load(model, key), base + letter, time.time()
+                cell = dict(run_id=run_id, round=number, harness=harness, scenario=scenario, model=model,
+                            reasoning=level, commit=head,
                             started=round(started), images=images, reset=reset)
-                cell.update(run_cell(vm, run_id, harness, scenario))
+                cell.update(run_cell(vm, run_id, harness, scenario, model, level))
                 cell["status"], cell["reasons"] = judge(cell)
                 (out / f"{run_id}.json").write_text(json.dumps(cell, indent=1) + "\n")
                 print(f"{run_id}: {cell['status']} {'; '.join(cell['reasons'])} "
@@ -362,6 +416,7 @@ def measure(cell):
                model_s=sum(r["elapsed_ms"] for r in rows) / 1000,
                largest_prompt=max((r["tokens"][0] for r in rows), default=None),
                first_prompt=rows[0]["tokens"][0] if rows else None,
+               slowest_reply_s=max((r["elapsed_ms"] for r in rows), default=0) / 1000,
                truncated=sum("length" in (r["finish"] or ()) for r in rows))
     out["uncached"] = None if out["cached"] is None else out["prompt"] - out["cached"]
     memory = [m for m in cell["memory"] or () if m["harness"] == cell["harness"] and m["samples"]]
@@ -375,49 +430,75 @@ def measure(cell):
     return out
 
 
+def _group(cells):
+    """Figures of one harness on one task, with one model and level."""
+    tools, intents = {}, {}
+    for c, _ in cells:
+        for total, part in ((tools, "tools"), (intents, "intents")):
+            for name, count in ((c["facts"] or {}).get(part) or {}).items():
+                total[name] = total.get(name, 0) + count
+    return dict(
+        passed=sum(c["status"] == "passed" for c, _ in cells), runs=len(cells),
+        tests_passed=sum(_tests_passed(c) for c, _ in cells),
+        not_passed=[f"{c['run_id']}: {'; '.join(c['reasons'])}" for c, _ in cells if c["status"] != "passed"],
+        outputs=sorted({c["facts"]["output_sha256"][:16] for c, _ in cells if c["facts"] and c["facts"]["output_sha256"]}),
+        offered_tools=sorted({r["req"]["tools"] for c, _ in cells for r in c["host"]["requests"]}),
+        proposed_tools=tools, intent_flags=intents,
+        **{k: _span([m.get(k) for _, m in cells]) for k in (
+            "calls", "prompt", "cached", "uncached", "completion", "reasoning", "first_prompt", "largest_prompt",
+            "task_s", "harness_s", "model_s", "other_s", "slowest_reply_s", "memory_mib", "truncated")})
+
+
 def report(folder):
     """Recompute status and figures from the cell files. Invalid attempts are listed, never averaged."""
     plan = json.loads((folder / "plan.json").read_text())
+    pairs = [tuple(p) for p in plan["models"]] if "models" in plan else [("qwen4", None)]
     cells = [json.loads(p.read_text()) for p in sorted(folder.glob(f"{plan['series']}-r*.json"))]
-    problems, table, totals = [], {}, {}
+    problems = []
     for c in cells:
         if [c["status"], c["reasons"]] != list(judge(c)):
             problems.append(f"{c['run_id']}: stored status differs from the evidence")
         if c["commit"] != plan["commit"] or c["images"] != cells[0]["images"]:
             problems.append(f"{c['run_id']}: another commit or image set")
     valid = [c for c in cells if c["status"] != "invalid"]
-    planned = schedule(plan["harnesses"], plan["scenarios"], plan["rounds"])
-    found = [(c["round"], c["harness"], c["scenario"]) for c in valid]
-    problems += [f"missing: round {r} {h} {s}" for r, h, s in planned if (r, h, s) not in found]
+    planned = schedule(plan["harnesses"], plan["scenarios"], plan["rounds"], pairs)
+    found = [(c["round"], c["harness"], c["scenario"], *condition(c)) for c in valid]
+    problems += [f"missing: round {r} {h} {s} {label(m, x)}" for r, h, s, m, x in planned if (r, h, s, m, x) not in found]
     problems += [f"duplicate or unplanned: {key}" for key in set(found) if found.count(key) > 1 or key not in planned]
-    for harness in plan["harnesses"]:
-        mine = [(c, measure(c)) for c in valid if c["harness"] == harness]
-        for scenario in plan["scenarios"]:
-            group = [(c, m) for c, m in mine if c["scenario"] == scenario]
-            if not group:
-                continue
-            tools = {}
-            for c, _ in group:
-                for name, count in ((c["facts"] or {}).get("tools") or {}).items():
-                    tools[name] = tools.get(name, 0) + count
-            table[f"{harness} {scenario}"] = dict(
-                passed=sum(c["status"] == "passed" for c, _ in group), runs=len(group),
-                tests_passed=sum(_tests_passed(c) for c, _ in group),
-                not_passed=[f"{c['run_id']}: {'; '.join(c['reasons'])}" for c, _ in group if c["status"] != "passed"],
-                outputs=sorted({c["facts"]["output_sha256"][:16] for c, _ in group if c["facts"] and c["facts"]["output_sha256"]}),
-                offered_tools=sorted({r["req"]["tools"] for c, _ in group for r in c["host"]["requests"]}),
-                proposed_tools=tools,
-                **{k: _span([m.get(k) for _, m in group]) for k in (
-                    "calls", "prompt", "cached", "uncached", "completion", "reasoning", "first_prompt", "largest_prompt",
-                    "task_s", "harness_s", "model_s", "other_s", "memory_mib", "truncated")})
-        if mine:
-            totals[harness] = dict(passed=sum(c["status"] == "passed" for c, _ in mine), runs=len(mine),
-                                   tests_passed=sum(_tests_passed(c) for c, _ in mine), **{
-                k: round(sum(m[k] for _, m in mine), 1) if all(m.get(k) is not None for _, m in mine) else None
-                for k in ("calls", "prompt", "cached", "uncached", "completion", "reasoning", "harness_s", "model_s", "oom_kills")})
-    return dict(plan=plan, images=cells[0]["images"] if cells else None, attempts=len(cells),
-                invalid=[f"{c['run_id']}: {'; '.join(c['reasons'])}" for c in cells if c["status"] == "invalid"],
-                reset_s=_span([c["reset"]["seconds"] for c in cells]), totals=totals, by_scenario=table, problems=problems)
+    by_model, order = {}, {}
+    for pair in pairs:
+        mine = [(c, measure(c)) for c in valid if condition(c) == pair]
+        files = sorted({str(c["host"]["provider"]["model_file"]) for c, _ in mine if c["host"]["provider"]})
+        if len(files) > 1:
+            problems.append(f"{label(*pair)}: more than one model file")
+        totals, tasks = {}, {}
+        for harness in plan["harnesses"]:
+            own = [(c, m) for c, m in mine if c["harness"] == harness]
+            for scenario in plan["scenarios"]:
+                if group := [(c, m) for c, m in own if c["scenario"] == scenario]:
+                    tasks[f"{harness} {scenario}"] = _group(group)
+            if own:
+                totals[harness] = dict(
+                    passed=sum(c["status"] == "passed" for c, _ in own), runs=len(own),
+                    tests_passed=sum(_tests_passed(c) for c, _ in own),
+                    **{k: round(sum(m[k] for _, m in own), 1) if all(m.get(k) is not None for _, m in own) else None
+                       for k in ("calls", "prompt", "cached", "uncached", "completion", "reasoning", "harness_s", "model_s",
+                                 "oom_kills")})
+        by_model[label(*pair)] = dict(model_files=files, totals=totals, by_scenario=tasks)
+        order[label(*pair)] = sorted((h for h in totals if totals[h]["harness_s"] is not None),
+                                     key=lambda h: (-totals[h]["tests_passed"], totals[h]["harness_s"]))
+    out = dict(plan=plan, images=cells[0]["images"] if cells else None, attempts=len(cells),
+               invalid=[f"{c['run_id']}: {'; '.join(c['reasons'])}" for c in cells if c["status"] == "invalid"],
+               reset_s=_span([c["reset"]["seconds"] for c in cells]), by_model=by_model, problems=problems)
+    if len(pairs) > 1:
+        # Token counts are left out: two models can split the same text differently.
+        out["comparison"] = dict(
+            order_by_tests_then_time=order,
+            tasks={f"{h} {s}": {name: {k: (v := part["by_scenario"][f"{h} {s}"][k]) and (v if type(v) is int else v["median"])
+                                       for k in ("tests_passed", "runs", "calls", "harness_s", "model_s", "slowest_reply_s")}
+                                for name, part in by_model.items() if f"{h} {s}" in part["by_scenario"]}
+                   for h in plan["harnesses"] for s in plan["scenarios"]})
+    return out
 
 
 def main(argv=None):
@@ -428,6 +509,9 @@ def main(argv=None):
         p.add_argument("--rounds", type=spike._int_in(1, 16), default=3)
         p.add_argument("--harnesses", nargs="+", choices=ROSTER, default=list(ROSTER))
         p.add_argument("--scenarios", nargs="+", choices=fixtures.ALL_SCENARIO_IDS, default=list(fixtures.ALL_SCENARIO_IDS))
+        p.add_argument("--models", nargs="+", default=list(DEFAULT_MODELS), metavar="MODEL:LEVEL[,LEVEL]",
+                       help="models and thinking levels, available: "
+                            + " ".join(f"{m}:{','.join(v)}" for m, v in MODELS.items()) + " (default: %(default)s)")
         if name == "run":
             p.add_argument("--series", required=True)
             p.add_argument("--template", required=True, help="stopped VM with all images and no NIC")
@@ -441,10 +525,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.cmd == "plan":
-            rows = schedule(args.harnesses, args.scenarios, args.rounds)
+            rows = schedule(args.harnesses, args.scenarios, args.rounds, conditions(args.models))
             for r in range(1, args.rounds + 1):
-                print(f"round {r}: " + ", ".join(dict.fromkeys(h for n, h, _ in rows if n == r)))
-            print(f"{len(rows)} tasks: {' '.join(args.scenarios)} per harness and round. Output limit {OUTPUT_LIMIT} per call.")
+                mine = [row for row in rows if row[0] == r]
+                print(f"round {r}: {', '.join(dict.fromkeys(row[1] for row in mine))}\n  each: "
+                      + " -> ".join(f"{label(m, x)} {s}" for _, h, s, m, x in mine if h == mine[0][1]))
+            print(f"{len(rows)} tasks. Limits: {OUTPUT_LIMIT} output tokens and {spike.RESPONSE_S} s per call")
             for limits in {json.dumps(LIMITS[s]): None for s in args.scenarios}:
                 print(" ".join(s for s in args.scenarios if json.dumps(LIMITS[s]) == limits), limits)
         elif args.cmd == "run":
@@ -452,7 +538,7 @@ def main(argv=None):
         elif args.cmd == "probe":
             result = probe(os.environ["AIZEN_API_KEY"])
             print(json.dumps(result, indent=1))
-            return int(not result["reset_empties_cache"])
+            return int(not all(m["fresh_load_empties_cache"] and m["listed_levels_accepted"] for m in result.values()))
         elif args.cmd == "report":
             result = report(args.folder)
             print(json.dumps(result, indent=1))

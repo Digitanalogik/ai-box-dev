@@ -16,12 +16,13 @@ RESULTS = Path(__file__).resolve().parent.parent / "docs" / "results"
 
 
 def recorded_cell():
-    """A live Hermes S1 whose first call was cold, with the output limit raised to today's value."""
+    """A live Hermes S1 whose first call was cold, with today's output limit, reply limit and thinking level."""
     host, card = (json.loads((RESULTS / f"hc-q4-hermes-s1-01{suffix}.json").read_text()) for suffix in ("-host", ""))
-    host["limits"] = dict(budget_tokens=200_000, max_calls=32, timeout_s=600)
+    host["limits"] = dict(budget_tokens=200_000, max_calls=32, timeout_s=600, response_s=300)
     for row in host["requests"]:
-        row["req"]["max_tokens"] = 32_000
-    return dict(run_id="t-r1-hermes-s1a", round=1, harness="hermes", scenario="S1", commit="c", images={"x": 1},
+        row["req"].update(max_tokens=32_000, reasoning_effort="low")
+    return dict(run_id="t-r1-hermes-s1-qwen4-lowa", round=1, harness="hermes", scenario="S1", model="qwen4",
+                reasoning="low", commit="c", images={"x": 1},
                 reset=dict(seconds=20.0), host=host, card=card,
                 memory=[dict(harness="hermes", samples=9, in_use_peak=100 * 2**20, oom_kill=0)],
                 facts=dict(output_sha256="a" * 64, tools={"terminal": 2}))
@@ -36,40 +37,60 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual((set(positions.values()), set(pairs.values())), ({times}, {times}))
             self.assertEqual((len(positions), len(pairs)), (n * n, n * (n - 1)))
 
-    def test_every_harness_runs_every_scenario_once_per_round_within_the_relay_limits(self):
-        rows = series.schedule(series.ROSTER, fixtures.ALL_SCENARIO_IDS, 3)
-        self.assertEqual((len(rows), set(Counter(rows).values())), (120, {1}))
+    def test_both_models_share_each_task_and_the_first_one_alternates_by_round(self):
+        pairs = series.conditions(series.DEFAULT_MODELS)
+        rows = series.schedule(series.ROSTER, fixtures.ALL_SCENARIO_IDS, 3, pairs)
+        self.assertEqual((len(rows), set(Counter(rows).values())), (240, {1}))
+        self.assertEqual([row[2:] for row in rows[:4]], [("S1", "qwen4", "low"), ("S1", "qwen38", "low"),
+                                                         ("S2", "qwen4", "low"), ("S2", "qwen38", "low")])
+        self.assertEqual(rows[80][2:], ("S1", "qwen38", "low"))
         self.assertEqual(set(series.ROSTER), set(series.spike.RELAY_HARNESSES))
-        self.assertTrue(all(len(f"bench123-r16-{h}-{s}a") <= 40 for _, h, s in rows))
         self.assertEqual({json.dumps(series.LIMITS[s]) for s in fixtures.SCENARIO_IDS}, {json.dumps(series.STANDARD)})
+
+    def test_models_and_levels_are_lists(self):
+        self.assertEqual(series.conditions(["qwen38:medium"]), [["qwen38", "medium"]])
+        self.assertEqual(series.conditions(["qwen4:high", "qwen38:low,medium,xhigh"]),
+                         [["qwen4", "high"], ["qwen38", "low"], ["qwen38", "medium"], ["qwen38", "xhigh"]])
+        self.assertEqual(series.conditions(["qwen4:low,high", "qwen38:low,xhigh"]),
+                         [["qwen4", "low"], ["qwen38", "low"], ["qwen4", "high"], ["qwen38", "xhigh"]])
+        for bad in (["qwen5:low"], ["qwen4"], ["qwen4:"], ["qwen4:medium"], ["qwen38:none"], ["qwen4:low,low"],
+                    ["qwen4:low", "qwen4:high"]):
+            with self.subTest(models=bad), self.assertRaises(series.Stop):
+                series.conditions(bad)
 
 
 class ResetTests(unittest.TestCase):
-    def reset(self, states, loads):
-        """Run one reset against recorded /health states and load counters. Returns (result, requested models)."""
+    def load(self, model, states, loads, status=200):
+        """One load against recorded /health states and load counters. Returns (result, requested models)."""
         asked = []
         with (mock.patch.object(series, "loaded", side_effect=states),
               mock.patch.object(series.spike, "_fleet", side_effect=[{"loads_total": n} for n in loads]),
-              mock.patch.object(series, "_chat", side_effect=lambda model, *_: asked.append(model))):
+              mock.patch.object(series, "_chat", side_effect=lambda name, *_: asked.append(name) or {"status": status})):
             try:
-                return series.reset_cache("key"), asked
+                return series.cold_load(model, "key"), asked
             except series.Stop as exc:
                 return str(exc), asked
 
-    def test_swap_reloads_the_model_exactly_once(self):
+    def test_the_other_model_is_evicted_by_one_load(self):
+        result, asked = self.load("qwen38", [{"qwen4": "resident"}, {"qwen38": "resident"}], [4.0, 5.0])
+        self.assertEqual((result["loads_total"], asked), (5.0, ["qwen38"]))
+        self.assertEqual(self.load("qwen4", [{}, {"qwen4": "resident"}], [0.0, 1.0])[1], ["qwen4"])
+
+    def test_the_same_model_again_needs_a_swap(self):
         other, model = {"qwen38": "resident"}, {"qwen4": "resident"}
-        result, asked = self.reset([model, other, model], [4.0, 5.0])
+        result, asked = self.load("qwen4", [model, other, model], [4.0, 5.0])
         self.assertEqual((result["loads_total"], asked), (5.0, ["qwen38", "qwen4"]))
-        self.assertIn("not loaded exactly once", self.reset([model, other, model], [4.0, 4.0])[0])
+        self.assertIn("not loaded exactly once", self.load("qwen4", [model, other, model], [4.0, 4.0])[0])
 
     def test_another_model_in_memory_is_never_evicted(self):
-        result, asked = self.reset([{"swift-qwen4-df2": "resident"}], [])
+        result, asked = self.load("qwen4", [{"swift-qwen4-df2": "resident"}], [])
         self.assertIn("GPU is in use: swift-qwen4-df2", result)
         self.assertEqual(asked, [])
 
-    def test_a_model_that_stays_resident_stops_the_series(self):
+    def test_two_models_in_memory_or_a_refused_load_stop_the_series(self):
         both = {"qwen4": "resident", "qwen38": "resident"}
-        self.assertIn("expected only qwen38", self.reset([{"qwen4": "resident"}, both], [4.0])[0])
+        self.assertIn("expected only qwen38", self.load("qwen38", [{"qwen4": "resident"}, both], [4.0])[0])
+        self.assertIn("qwen38 answered 503", self.load("qwen38", [{}], [4.0], status=503)[0])
 
     def test_unreadable_health_stops_the_series(self):
         for page in (None, b"", b"{}", b"[]"):
@@ -93,7 +114,10 @@ class VerdictTests(unittest.TestCase):
                 ("empty cache", lambda c: c["host"]["requests"][0].update(cached=2048)),
                 ("empty cache", lambda c: c["host"]["requests"][0].update(cached=None)),
                 ("request settings", lambda c: c["host"]["requests"][1]["req"].update(max_tokens=2048)),
-                ("request settings", lambda c: c["host"]["requests"][1]["req"].update(reasoning_effort="low")),
+                ("request settings", lambda c: c["host"]["requests"][1]["req"].update(reasoning_effort="high")),
+                ("request settings", lambda c: c.update(reasoning="high")),
+                ("another model", lambda c: c["card"]["records"][0].update(model="qwen38")),
+                ("limits differ", lambda c: c["host"]["limits"].update(response_s=115)),
                 ("limits differ", lambda c: c["host"]["limits"].update(budget_tokens=2_000_000)),
                 ("counters", lambda c: c["host"]["provider"]["delta"].update(prompt_tokens_total=1.0)),
                 ("reloaded", lambda c: c["host"]["provider"]["delta"].update(loads_total=1.0)),
@@ -133,24 +157,24 @@ class SeriesTests(unittest.TestCase):
         def sh(*cmd, **_kw):
             return {"status": b"", "rev-parse": b"c\n", "tag": self.tags}[cmd[1]]
 
-        def session(_vm, run_id, _harness, _scenario):
+        def session(_vm, run_id, _harness, _scenario, _model, _level):
             self.ran.append(run_id)
             cell = recorded_cell()
             outcomes.pop(0)(cell)
             return {k: cell[k] for k in ("host", "card", "memory", "facts")}
         with (mock.patch.multiple(series, ROOT=self.root, _sh=sh, run_cell=session, discard=mock.DEFAULT,
                                   launch=lambda _t, vm, _h: self.launched.append(vm) or {"x": 1},
-                                  reset_cache=lambda _key: dict(seconds=1.0)),
+                                  cold_load=lambda _model, _key: dict(seconds=1.0)),
               mock.patch.dict("os.environ", AIZEN_API_KEY="sk-test-not-real"),
               contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
             return series.main(["run", "--series", "t", "--template", "x", "--rounds", "1", "--harnesses", "hermes",
-                                "--scenarios", "S1", *options])
+                                "--scenarios", "S1", "--models", "qwen4:low", *options])
 
     def test_invalid_attempt_is_kept_and_repeated_then_the_series_resumes(self):
         def warm(cell):
             cell["host"]["requests"][0]["cached"] = 2048
         self.assertEqual(self.run_series([warm, lambda _c: None]), 0)
-        self.assertEqual(self.ran, ["t-r1-hermes-s1a", "t-r1-hermes-s1b"])
+        self.assertEqual(self.ran, ["t-r1-hermes-s1-qwen4-lowa", "t-r1-hermes-s1-qwen4-lowb"])
         self.assertEqual(len(self.launched), 1)
         self.assertEqual(self.run_series([]), 0)  # nothing left to run
         out = series.report(self.root / "out" / "bench" / "t")
@@ -162,7 +186,7 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(self.run_series([abort("EOFError: short request"), abort("KeyboardInterrupt: ")]), 2)
         self.assertEqual((len(self.ran), len(self.launched)), (2, 2))
         self.assertEqual(self.run_series([lambda _c: None]), 0)
-        self.assertEqual(self.ran[-1], "t-r1-hermes-s1c")
+        self.assertEqual(self.ran[-1], "t-r1-hermes-s1-qwen4-lowc")
 
     def test_measured_series_needs_a_release_tag(self):
         for self.tags in (b"", b"benchmark-v1.0.0-rc.1\n", b"v1.0.0\n"):
@@ -173,9 +197,9 @@ class SeriesTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
-    def report(self, cells, rounds=1):
+    def report(self, cells, rounds=1, models=(["qwen4", "low"],)):
         with tempfile.TemporaryDirectory() as tmp:
-            plan = dict(series="t", commit="c", harnesses=["hermes"], scenarios=["S1"], rounds=rounds)
+            plan = dict(series="t", commit="c", harnesses=["hermes"], scenarios=["S1"], rounds=rounds, models=list(models))
             Path(tmp, "plan.json").write_text(json.dumps(plan))
             for cell in cells:
                 cell.setdefault("status", None)
@@ -186,27 +210,42 @@ class ReportTests(unittest.TestCase):
 
     def test_figures_come_from_valid_attempts_and_exclusions_stay_visible(self):
         good, bad = recorded_cell(), recorded_cell()
-        bad["run_id"], good["run_id"] = "t-r1-hermes-s1a", "t-r1-hermes-s1b"
+        bad["run_id"], good["run_id"] = "t-r1-hermes-s1-qwen4-lowa", "t-r1-hermes-s1-qwen4-lowb"
         bad["host"]["requests"][0]["cached"] = 2048
         out = self.report([bad, good])
         self.assertEqual(out["problems"], [])
         self.assertEqual((out["attempts"], len(out["invalid"])), (2, 1))
-        row = out["by_scenario"]["hermes S1"]
+        row = out["by_model"]["qwen4-low"]["by_scenario"]["hermes S1"]
         self.assertEqual((row["passed"], row["tests_passed"], row["runs"]), (1, 1, 1))
         held = recorded_cell()
         held["card"]["records"][0].update(export_decision="HOLD", trust_verdict="NOISY_BENIGN")
-        row = self.report([held])["by_scenario"]["hermes S1"]
+        row = self.report([held])["by_model"]["qwen4-low"]["by_scenario"]["hermes S1"]
         self.assertEqual((row["passed"], row["tests_passed"], row["runs"]), (0, 1, 1))
         prompt = sum(r["tokens"][0] for r in good["host"]["requests"])
         self.assertEqual(row["prompt"]["median"], prompt)
         self.assertEqual(row["uncached"]["median"], prompt - sum(r["cached"] for r in good["host"]["requests"]))
         self.assertEqual(row["memory_mib"]["max"], 100.0)
 
+    def test_models_are_compared_task_by_task_without_token_counts(self):
+        other = recorded_cell()
+        other.update(run_id="t-r1-hermes-s1-qwen38-lowa", model="qwen38")
+        other["card"]["records"][0].update(model="qwen38", independent_tests_passed=False)
+        out = self.report([recorded_cell(), other], models=(["qwen4", "low"], ["qwen38", "low"]))
+        self.assertEqual(out["problems"], [])
+        both = out["comparison"]["tasks"]["hermes S1"]
+        self.assertEqual([both[m]["tests_passed"] for m in ("qwen4-low", "qwen38-low")], [1, 0])
+        self.assertEqual(out["comparison"]["order_by_tests_then_time"], {"qwen4-low": ["hermes"], "qwen38-low": ["hermes"]})
+        self.assertNotIn("prompt", both["qwen4-low"])
+
+    def test_committed_pilot_without_model_fields_still_reports(self):
+        out = series.report(RESULTS / "lb-p1")
+        self.assertEqual((out["problems"], out["attempts"], list(out["by_model"])), ([], 16, ["qwen4"]))
+
     def test_edited_status_missing_rounds_and_mixed_images_are_reported(self):
         cell = recorded_cell()
         cell.update(status="failed", reasons=["tests failed"])
         other = copy.deepcopy(recorded_cell())
-        other.update(run_id="t-r2-hermes-s1a", round=2, images={"x": 2})
+        other.update(run_id="t-r2-hermes-s1-qwen4-lowa", round=2, images={"x": 2})
         text = "; ".join(self.report([cell, other], rounds=3)["problems"])
         for expected in ("stored status differs", "another commit or image set", "missing: round 3"):
             self.assertIn(expected, text)

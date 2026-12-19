@@ -1343,11 +1343,13 @@ class _SandboxRun:
             upstream_model=cfg.upstream_model,
         )
         if cfg.pi_socket is not None:
-            if (cfg.data_class != "internal" or cfg.upstream_model != "qwen4"
+            if (cfg.data_class != "internal" or not cfg.upstream_model
                     or cfg.upstream_url or not cfg.seccheck or os.environ.get("LOCAL_AI_API_KEY")):
                 raise OrchestratorError("invalid private Pi route")
             gw_cfg["upstreams"]["local"]["pi_socket"] = cfg.pi_socket
             gw_cfg["limits"]["max_inflight_per_key"] = 1
+            # The host relay checks the model and ends a reply after 300 s (ADR-0007). Never cut one earlier here.
+            gw_cfg["limits"]["upstream_timeout_s"] = 330
         if cfg.data_class == "internal" or cfg.upstream_url is not None:
             route_up = gw_cfg["logical_models"]["coder"][cfg.data_class][0]
             _check_local_upstream_binding(gw_cfg["upstreams"][route_up]["base_url"])
