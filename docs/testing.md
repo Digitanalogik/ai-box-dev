@@ -95,7 +95,31 @@ Use the [M3.19 implementation map](adr/0005-common-chat-output-limit.md#implemen
 2. Rebuild changed images offline. Run `SANDBOX_RUN_SECCHECK=1 make test-docker` in the prepared VM. Start with a scripted S1 for each client in a fresh NIC-less copy. Follow the [Cline replay](results/cl-s1-18.md#reproduction) with each client's own tool schema. Scripted replies require no GPU. The host `pi --harness` command below uses live inference.
 3. Require at least one dispatched call. Match request references and usage, check the client limit at gateway input and verify `req.max_tokens == 32000` after rebuilding on every call, including retries and auxiliary calls. Record only bounded metadata. Require successful attestation, exit 0, one changed file, independent tests passed and `READY_FOR_REVIEW`. An empty matching ledger cannot pass.
 4. With an exclusive GPU window, repeat live S1 under common limits, including Pi and Hermes. Require `matched=true` and `usage_check.settled=true` before S1–S4. Report reasoning, finish reasons and truncations. Keep scripted usage separate from Radiance counters and all pilots separate from tagged measurements.
-5. Before tagging, measure long responses against the relay's 115 s limit and 4 MiB response cap, including SSE framing. Check the larger reservation against remaining task tokens and the 131,072-token context, especially Vibe's 107,072 summary threshold. A short S1 cannot establish that a full 32,000-token reply fits. Report the first limiting factor or mark it unmeasured. Keep existing limits until Tatu decides on any change.
+5. Before tagging, measure long responses against the relay's 115 s limit and 4 MiB response cap, including SSE framing. Check the larger reservation against remaining task tokens and the 131,072-token context, especially Vibe's 99,072 summary threshold. A short S1 cannot establish that a full 32,000-token reply fits. Report the first limiting factor or mark it unmeasured. Keep existing limits until Tatu decides on any change.
+
+#### Live series
+
+[bench_series.py](../tools/bench_series.py) runs the comparison under [ADR-0006](adr/0006-cold-cache-series.md). It needs `AIZEN_API_KEY` on the host, a clean checkout and a stopped template VM with all images.
+
+```bash
+# 1. Template, offline. Repeat after any change under images/.
+incus copy local:agent-sandbox-golden-01/hermes-build-27d9844 local:agent-sandbox-bench-01 </dev/null
+incus config device remove agent-sandbox-bench-01 eth0
+incus config device add agent-sandbox-bench-01 eth0 none
+sh reviews/live-benchmark/build_images.sh agent-sandbox-bench-01 ARCHIVE_DIR
+# 2. Rehearsal with scripted replies. No GPU.
+python3 -B reviews/live-benchmark/rehearse.py run --series dry5 --pilot --rounds 1 --template agent-sandbox-bench-01
+# 3. Live pilot from any clean commit. Reserve the GPU first.
+python3 -B tools/bench_series.py run --series p1 --pilot --rounds 1 --scenarios S1 S5 --template agent-sandbox-bench-01
+# 4. Measured series from the published tag.
+python3 -B tools/bench_series.py run --series lb1 --template agent-sandbox-bench-01
+python3 -B tools/bench_series.py report out/bench/lb1 > out/bench/lb1-report.json
+```
+
+- **GPU.** The series loads `qwen38` and `qwen4` in turn. It stops if it finds any other model in memory between tasks. Starting one during a task evicts `qwen4`, which invalidates that attempt.
+- **Stopping.** Press Ctrl+C. The same command resumes after the last finished task. It removes its own VM, `ab-bench-SERIES`.
+- **Results.** One JSON file per attempt in `out/bench/SERIES/`, without prompts or model output. Copy the folder to `docs/results/`, add checksums and publish the report next to it. The report exits 1 if a task is missing or a stored status differs from its evidence.
+- **Pilot.** Passing S1 admits a client. Check in S5 that no client stops at a limit. Change a limit for all clients or for none, before the tag.
 
 #### Reading pilot evidence
 
