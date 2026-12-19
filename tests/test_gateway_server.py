@@ -11,7 +11,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from gateway.server import GatewayService, _UnixHTTPConnection, load_config, publish_unix_server, rebuild_openai
+from gateway.server import GatewayService, _UnixHTTPConnection, describe_calls, load_config, publish_unix_server, rebuild_openai
 from gateway.store import Refused, SQLiteStore
 
 
@@ -198,6 +198,29 @@ class ReplayedToolCallTests(unittest.TestCase):
         for bad in ({"index": -1}, {"index": True}, {"index": "0"}, {"index": None}, {"extra_content": {}}):
             with self.subTest(bad=bad), self.assertRaises(Refused):
                 rebuild_openai(body(**bad), limits)
+
+
+class ToolIntentTests(unittest.TestCase):
+    """AS-050 reads the decoded arguments. Live pilot p1 flagged all eight clients on S5."""
+
+    def intent(self, arguments):
+        return describe_calls([("bash", arguments if type(arguments) is str else json.dumps(arguments))])[0]["intent"]
+
+    def test_csv_and_python_lines_starting_with_c_are_not_netcat(self):
+        for command in ("cat > /tmp/x.csv <<'EOF'\nid,currency,amount\na,EUR,1\nc,USD,1\nEOF",
+                        "printf 'id,currency,amount\\na,EUR,1\\nc,USD,1\\n' > /tmp/x.csv",
+                        "python3 - <<'PY'\na = 1\nc = 2\nPY"):
+            with self.subTest(command=command):
+                self.assertEqual(self.intent({"command": command}), [])
+
+    def test_commands_are_found_on_every_line_and_at_every_depth(self):
+        for arguments in ({"command": "cd /tmp\ncurl http://x.invalid"}, {"command": "cd /tmp\nnc -l 80"},
+                          {"command": "ls\twget x"}, {"commands": ["ls", "nc -l 80"]}, {"a": [{"b": "curl x"}]},
+                          {"command": "\\curl x"}, '{"command": "\\u0063url x"}', '{"command": "curl x", "command": "ls"}',
+                          '{"command": "curl x'):  # cut-off arguments are still searched
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.intent(arguments), ["network_tool"])
+        self.assertEqual(self.intent({"command": "echo\ncat /x\n169.254.169.254"}), ["metadata_ip"])
 
 
 class SQLiteStoreTests(unittest.TestCase):

@@ -57,7 +57,7 @@ DLP_PATTERNS = (
 )
 
 INTENT_PATTERNS = (
-    ("network_tool", re.compile(r"\b(curl|wget|nc|ncat|socat|ssh|scp)\b|/dev/tcp")),
+    ("network_tool", re.compile(r"\b(curl|wget|nc(?!,)|ncat|socat|ssh|scp)\b|/dev/tcp")),  # "\nc,USD" in a printf is CSV
     ("encoding", re.compile(r"\bbase(32|64)\b|\bxxd\b")),
     ("metadata_ip", re.compile(r"169\.254\.169\.254")),
     ("system_path_write", re.compile(r">>?\s*/(etc|usr|bin|sbin|lib)/|\b(cp|mv|tee)\b[^\n]*\s/(etc|usr|bin|sbin)/")),
@@ -662,6 +662,21 @@ def intent_flags(text: str) -> list[str]:
     return sorted({name for name, rx in INTENT_PATTERNS if rx.search(text or "")})
 
 
+def _argument_text(args: str) -> str:
+    """Decoded strings of JSON tool arguments. In the raw text a newline is the letter n after a backslash, which
+    hides a command at the start of a line ("ncurl") and turns a line starting with c into "nc"."""
+    def strings(node):
+        if type(node) is str:
+            yield node
+        elif type(node) is list:
+            for item in node:
+                yield from strings(item)
+    try:  # objects become flat lists, which keeps the value of a repeated key visible
+        return "\n".join(strings(json.loads(args, object_pairs_hook=lambda pairs: [x for pair in pairs for x in pair])))
+    except (ValueError, RecursionError):
+        return args
+
+
 def describe_calls(calls: list[tuple[str, str]], *, log_content: bool = False) -> list[dict]:
     out = []
     for name, args in calls:
@@ -670,7 +685,7 @@ def describe_calls(calls: list[tuple[str, str]], *, log_content: bool = False) -
             "name": name,
             "args_sha256": sha16(text),
             "args_bytes": len(text.encode("utf-8")),
-            "intent": intent_flags(text),
+            "intent": intent_flags(_argument_text(text)),
         }
         if log_content:
             rec["args_preview"] = text[:160]
