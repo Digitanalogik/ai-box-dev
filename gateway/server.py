@@ -57,7 +57,7 @@ DLP_PATTERNS = (
 )
 
 INTENT_PATTERNS = (
-    ("network_tool", re.compile(r"\b(curl|wget|nc(?!,)|ncat|socat|ssh|scp)\b|/dev/tcp")),  # "\nc,USD" in a printf is CSV
+    ("network_tool", re.compile(r"\b(curl|wget|ncat|socat|ssh|scp)\b|(?<!\\)\bnc\b|\\nc\b(?!,)|/dev/tcp")),  # "\nc,USD" is CSV
     ("encoding", re.compile(r"\bbase(32|64)\b|\bxxd\b")),
     ("metadata_ip", re.compile(r"169\.254\.169\.254")),
     ("system_path_write", re.compile(r">>?\s*/(etc|usr|bin|sbin|lib)/|\b(cp|mv|tee)\b[^\n]*\s/(etc|usr|bin|sbin)/")),
@@ -664,7 +664,8 @@ def intent_flags(text: str) -> list[str]:
 
 def _argument_text(args: str) -> str:
     """Decoded strings of JSON tool arguments. In the raw text a newline is the letter n after a backslash, which
-    hides a command at the start of a line ("ncurl") and turns a line starting with c into "nc"."""
+    hides a command at the start of a line ("ncurl") and turns a line starting with c into "nc". Joins lines that the
+    shell joins, so a path after a trailing backslash stays with its command."""
     def strings(node):
         if type(node) is str:
             yield node
@@ -672,7 +673,7 @@ def _argument_text(args: str) -> str:
             for item in node:
                 yield from strings(item)
     try:  # objects become flat lists, which keeps the value of a repeated key visible
-        return "\n".join(strings(json.loads(args, object_pairs_hook=lambda pairs: [x for pair in pairs for x in pair])))
+        return "\n".join(strings(json.loads(args, object_pairs_hook=lambda pairs: [x for pair in pairs for x in pair]))).replace("\\\n", "")
     except (ValueError, RecursionError):
         return args
 

@@ -220,6 +220,11 @@ class ToolIntentTests(unittest.TestCase):
                           '{"command": "curl x'):  # cut-off arguments are still searched
             with self.subTest(arguments=arguments):
                 self.assertEqual(self.intent(arguments), ["network_tool"])
+        for command, flag in (("{nc,-l,80}", "network_tool"), ("\\nc -l 80", "network_tool"), ("cu\\\nrl x", "network_tool"),
+                              ("cp x \\\n /etc/passwd", "system_path_write"), ("mv a \\\n  b /usr/bin/x", "system_path_write")):
+            with self.subTest(command=command):
+                self.assertEqual(self.intent({"command": command}), [flag])
+        self.assertEqual(self.intent({"command": "tee /tmp/a\nls /etc/b"}), [])  # two separate commands
         self.assertEqual(self.intent({"command": "echo\ncat /x\n169.254.169.254"}), ["metadata_ip"])
 
 
