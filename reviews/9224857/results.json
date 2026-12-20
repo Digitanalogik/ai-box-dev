@@ -1,0 +1,234 @@
+{
+ "review": "Claude Opus 5.5 (Claude Code), cross-model review of Astra (Codex) M3.3/M3.5",
+ "date": "2026-12-18",
+ "branch": "feat/astra",
+ "base": "02bf138e83b570f3799f9d36f04fd539481f99dc",
+ "commits": [
+  "de56c017ac2a1add95f9ce3f9ea6fffae876eff9",
+  "922485722f7edcc948ce07a775cc03525bc2e15e"
+ ],
+ "diff": {
+  "files": 13,
+  "insertions": 210,
+  "deletions": 31,
+  "git_diff_check": "clean",
+  "merge_commits": 0,
+  "frozen_stage2_paths": 0
+ },
+ "verdict": "APPROVE",
+ "merge_exact_sha": "922485722f7edcc948ce07a775cc03525bc2e15e",
+ "tier1": {
+  "tree": "git archive 922485722f7e (clean, without the later uncommitted worktree edits)",
+  "make_check": {
+   "tests": 585,
+   "skipped": 10,
+   "seconds": 5.347
+  },
+  "unittest_repeat": {
+   "tests": 585,
+   "skipped": 10,
+   "seconds": 5.328
+  },
+  "targeted": {
+   "cmd": "python3 -B -m unittest tests.test_harness_wrappers tests.test_benchmark_runner tests.test_p1_live_runner",
+   "tests": 87,
+   "skipped": 1,
+   "seconds": 0.771
+  },
+  "master_02bf138_unittest": [
+   {
+    "tests": 583,
+    "skipped": 10,
+    "seconds": 5.342
+   },
+   {
+    "tests": 583,
+    "skipped": 10,
+    "seconds": 5.382
+   }
+  ],
+  "note": "The 5 s Tier-1 target was already exceeded on master; this slice adds 2 tests."
+ },
+ "docker_e2e": {
+  "tests_defined": 8,
+  "run_by_reviewer": false,
+  "astra_reported": "8/8 in an isolated VM, 15.799 s"
+ },
+ "smoke": {
+  "script": "reviews/9224857/oc_launch_smoke.py",
+  "loc": 40,
+  "opencode_executed": false,
+  "output": [
+   "launcher rc: 0",
+   "ARG --standalone",
+   "ARG run",
+   "ARG --model",
+   "ARG sandbox/coder",
+   "ARG --title",
+   "ARG Sandbox task",
+   "ARG Read /input/TASK.md and complete the task in /workspace.",
+   "DO_NOT_TRACK=1",
+   "OPENAI_API_KEY=[KEY]",
+   "OPENAI_BASE_URL=http://10.89.7.1:8080/v1",
+   "OPENAI_MODEL=coder",
+   "OPENCODE_AUTO_UPDATE_DISABLED=1",
+   "OPENCODE_CONFIG=/opt/sandbox/harnesses/opencode/opencode.json",
+   "OPENCODE_DISABLE_AUTOUPDATE=1",
+   "OPENCODE_DISABLE_CLAUDE_CODE=1",
+   "OPENCODE_DISABLE_FFF=1",
+   "OPENCODE_DISABLE_FILEWATCHER=1",
+   "OPENCODE_DISABLE_FREE_MODELS=1",
+   "OPENCODE_DISABLE_MODELS_FETCH=1",
+   "OPENCODE_DISABLE_PROJECT_CONFIG=1",
+   "OPENCODE_TELEMETRY_DISABLED=1",
+   "non-sbx key rc: 2 invalid_api_key value echoed: False",
+   "provider baseURL: http://10.89.7.1:8080/v1",
+   "plan: /opt/sandbox/harnesses/opencode/run.sh | responses_api: False | mode: benign | static env: ['DO_NOT_TRACK', 'OPENCODE_AUTO_UPDATE_DISABLED', 'OPENCODE_TELEMETRY_DISABLED', 'SANDBOX_DISABLE_WEB_FETCH']"
+  ]
+ },
+ "upstream": {
+  "repo": "https://github.com/anomalyco/opencode",
+  "tag": "v2.6.4",
+  "tag_commit": "a448ad5c1c124f63b3395a2099a9f19269282247",
+  "tag_commit_date": "2026-12-18T10:27:42Z",
+  "release_published": "2026-12-18T11:30:33Z",
+  "release_assets": {
+   "opencode-linux-x64.tar.gz": {
+    "size": 129242444,
+    "sha256": "df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170"
+   },
+   "opencode-linux-x64-baseline.tar.gz": {
+    "size": 129242444,
+    "sha256": "df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170"
+   }
+  },
+  "dockerfile_pin_matches_release_digest": true,
+  "source_archive": {
+   "url": "https://codeload.github.com/anomalyco/opencode/tar.gz/refs/tags/v2.6.4",
+   "pax_commit": "a448ad5c1c124f63b3395a2099a9f19269282247",
+   "sha256_as_downloaded": "a0bbd1d6f098793f713d7413e2ede9b6ed44099ca724e182f70c007c64a94bf1",
+   "note": "Generated archives are not guaranteed byte-stable; the commit identifies the source."
+  },
+  "checks": {
+   "script": "reviews/9224857/upstream_check.py",
+   "passed": 48,
+   "failed": 0,
+   "output": [
+    "PASS core/src/config.ts:32  unknown config keys are dropped silently",
+    "PASS schema/src/config.ts:40  top-level config key `update` exists",
+    "PASS schema/src/config.ts:43  top-level config key `share` exists",
+    "PASS schema/src/config.ts:59  top-level config key `automations` exists",
+    "PASS schema/src/config.ts:63  top-level config key `permissions` exists",
+    "PASS schema/src/config.ts:69  top-level config key `agents` exists",
+    "PASS schema/src/config.ts:72  top-level config key `snapshots` exists",
+    "PASS schema/src/config.ts:93  top-level config key `compaction` exists",
+    "PASS schema/src/config.ts:111  top-level config key `plugins` exists",
+    "PASS schema/src/config.ts:120  top-level config key `providers` exists",
+    "PASS schema/src/config/compaction.ts:17  compaction.auto/background",
+    "PASS schema/src/config/agent.ts:25  agents.<id>.disabled",
+    "PASS core/src/session/context.ts:150  title generation uses agent `title`",
+    "PASS schema/src/config/provider.ts:133  provider env list",
+    "PASS schema/src/config/provider.ts:55  model limit.context/output",
+    "PASS schema/src/config/provider.ts:60  no capabilities.reasoning -> no reasoning variants",
+    "PASS schema/src/permission.ts:61  rule shape",
+    "PASS core/src/permission/policy.ts:111  last matching rule wins",
+    "PASS core/src/tool.ts:637  denied tools hidden",
+    "PASS core/src/tool/plugin/edit.ts:295  edit uses the edit permission",
+    "PASS core/src/tool/plugin/write.ts:50  write uses the edit permission",
+    "PASS core/src/tool/plugin/patch.ts:70  patch uses the edit permission",
+    "PASS core/src/tool/model-policy.ts:22  patch only for patch models",
+    "PASS core/src/tool/model-policy.ts:32  patch models are gpt- ids",
+    "PASS core/src/plugin/provider/ollama.ts:45  plugin opencode.provider.ollama",
+    "PASS core/src/plugin/provider/lmstudio.ts:26  plugin opencode.provider.lmstudio",
+    "PASS core/src/plugin/provider/vllm.ts:15  plugin opencode.provider.vllm",
+    "PASS core/src/tool/plugin/opencode.ts:100  plugin opencode.tools",
+    "PASS core/src/tool/plugin/webfetch.ts:126  plugin opencode.tool.webfetch",
+    "PASS core/src/tool/plugin/websearch.ts:40  plugin opencode.tool.websearch",
+    "PASS core/src/tool/plugin/subagent.ts:71  plugin opencode.tool.subagent",
+    "PASS cli/src/server-process.ts:121  OPENCODE_DISABLE_MODELS_FETCH is read",
+    "PASS cli/src/server-process.ts:126  OPENCODE_DISABLE_PROJECT_CONFIG is read",
+    "PASS cli/src/server-process.ts:130  OPENCODE_DISABLE_CLAUDE_CODE is read",
+    "PASS cli/src/server-process.ts:133  OPENCODE_CONFIG is read",
+    "PASS cli/src/server-process.ts:146  OPENCODE_DISABLE_FILEWATCHER is read",
+    "PASS cli/src/server-process.ts:148  OPENCODE_DISABLE_FFF is read",
+    "PASS cli/src/services/updater.ts:608  OPENCODE_DISABLE_AUTOUPDATE is read",
+    "PASS core/src/model.ts:150  OPENCODE_DISABLE_FREE_MODELS is read",
+    "PASS server/src/routes.ts:218  project flag also gates AGENTS.md",
+    "PASS cli/src/services/standalone.ts:20  standalone server on an ephemeral port",
+    "PASS cli/src/services/standalone.ts:37  standalone server password",
+    "PASS core/src/config/variable.ts:28  {env:VAR} substitution",
+    "PASS core/src/formatter/builtins.ts:136  formatter ruff needs its binary",
+    "PASS core/src/formatter/builtins.ts:170  formatter uv needs its binary",
+    "PASS OPENCODE_TELEMETRY_DISABLED read in 0 source files (expected 0)",
+    "PASS OPENCODE_AUTO_UPDATE_DISABLED read in 0 source files (expected 0)",
+    "PASS DO_NOT_TRACK read in 0 source files (expected 0)"
+   ]
+  }
+ },
+ "evidence_search": {
+  "astra_reported_figures": {
+   "sse_calls": "5/5",
+   "max_tokens": 2048,
+   "memory_peak_mib": "274/512",
+   "runsc_host_tasks_peak": "44/128",
+   "telemetry_frames": 1868,
+   "dropped": 0,
+   "export_gate": "READY_FOR_REVIEW",
+   "run_id": "oc-s1-03"
+  },
+  "found_records": [],
+  "searched": [
+   "find <Sandbox parent dir> /tmp -xdev for *oc-s1*, opencode-linux-x64.tar.gz, *opencode*evidence*",
+   "out/ of all five worktrees",
+   "docs/results/ on feat/astra",
+   "incus list: golden-01, lab (running), step4, step4-r2; no OpenCode run VM"
+  ],
+  "not_searched": "inside the running agent-sandbox-lab VM"
+ },
+ "worktree_after_review": {
+  "observed_utc": "2026-12-18T18:54Z",
+  "head": "922485722f7edcc948ce07a775cc03525bc2e15e",
+  "uncommitted": [
+   "images/harnesses/launcher.py",
+   "images/harnesses/registry.py",
+   "tests/test_harness_wrappers.py",
+   "tests/test_p1_live_runner.py",
+   "tools/m2_d1_spike.py"
+  ],
+  "untracked": [
+   "images/harnesses/goose/ (Dockerfile, run.sh, task.json; 20:47-20:49 local)",
+   "reviews/9224857/ (this review)"
+  ],
+  "reviewed": false
+ },
+ "findings": [
+  {
+   "id": "OC-01",
+   "severity": "MEDIUM",
+   "where": "handoff report and 9224857 commit message",
+   "issue": "No raw records behind the scripted S1 pilot figures; the scripted SSE responder is not committed or described.",
+   "fix": "Label the figures as observed with records not retained; import and commit the Qwen4 S1 pilot records with checksums before stopping the run VM."
+  },
+  {
+   "id": "OC-02",
+   "severity": "MEDIUM",
+   "where": "docs/testing.md:50,52 (de56c01); tools/m2_d1_spike.py:371",
+   "issue": "The M3.5 brief points Qwen at helpers whose _provider() reads /props?model=qwen4, which loads a cold model and evicts swift-qwen4-df2; cold counters cannot settle.",
+   "fix": "Require /health to report qwen4 resident before any other request and read /props only after that check."
+  },
+  {
+   "id": "OC-03",
+   "severity": "NIT",
+   "where": "tests/test_harness_wrappers.py:229; images/harnesses/README.md:104",
+   "issue": "The Tier-1 test pins file contents; OpenCode 2.6.4 drops unknown keys silently, so a misspelled key would pass.",
+   "fix": "Record tools=4 from _request_meta in the Qwen4 S1 pilot evidence."
+  }
+ ],
+ "owner_decision": "Goose adapter work in the same worktree is not in ROADMAP 5.6 and edits shared adapter paths (AGENTS.md 4 #7).",
+ "not_run": [
+  "make test-docker",
+  "OpenCode binary (third-party harnesses run only in NIC-less run VMs)",
+  "Qwen4 S1 or S1-S4 pilot",
+  "review of the uncommitted Goose edits"
+ ]
+}
