@@ -2,7 +2,9 @@
 
 AI Box runs coding agents in disposable virtual machines against a local language model. It measures their resource use and checks the changes they produce. How much does the choice of agent software change the time, tokens and system activity needed for the same repair?
 
-**Stage 1 development is open.** Only Pi and Hermes have published live results on local Qwen4. OpenCode, DeepSeek Harness, Goose, Mistral Vibe and Qwen Code passed [scripted integration checks](docs/harness-benchmark.md#benchmark-harnesses). Each still needs a live S1 pilot. The [next comparison](docs/harness-benchmark.md#tagged-comparison) reruns Pi and Hermes from the same tag as the qualifying clients. [Qwen Code and Cline CLI](docs/adr/0004-require-qwen-code-and-cline.md) are also required in that comparison. Cline passed [scripted S1](docs/results/cl-s1-18.md) and awaits live S1. [M3.19](docs/ROADMAP.md#56-tagged-harness-benchmark) will apply the [32,000-token output limit](docs/adr/0005-common-chat-output-limit.md) to all eight Chat clients. Codex CLI needs a separate Responses route.
+> **This repository is the development history of AI Box.** It shows how the project got to its first release, with every commit, review and experiment. To use, fork or develop AI Box, go to the clean repository: **[Digitanalogik/ai-box](https://github.com/Digitanalogik/ai-box)**. It continues from commit `8975225` of this repository.
+
+**First published benchmark: [LB1](https://git.viest.in/lb1-v1/), 20 December 2026.** Eight agents ran five coding tasks on two local models at three effort levels, three times each, from tag `benchmark-v1.0.0` in this repository. All 720 runs passed the coding tests. The automated checks marked 695 ready for human review and held 25. The data, methods and checksums are in [ai-box-results](https://github.com/Digitanalogik/ai-box-results). The agents are Pi, Hermes, OpenCode, DeepSeek Harness, Goose, Mistral Vibe, Qwen Code and Cline CLI.
 
 - **To the agent inside:** It looks like a normal Linux workstation with a repo in `/workspace`, read-only task spec in `/input/TASK.md`, and a [Chat Completions endpoint](docs/architecture.md#inference-protocols-in-the-offline-vm) (`OPENAI_BASE_URL`) with a temporary key for this run. The wrapper configures the client without patching it.
 - **To the operator outside:** External pre-key isolation checks, a hardened LLM gateway (allowlist rebuild, blocking multi-part DLP, atomic token budgets, zero silent cloud failover), a pre-dispatch **Evidence Barrier**, a least-privilege **Scoped Enforcer**, a **Diff/Export Gate** that inspects the workspace with `O_NOFOLLOW` reads after its writers stop and releases nothing without digest-bound human approval, and a **Harness Trust & Cost Scorecard**.
@@ -67,7 +69,7 @@ xdg-open out/AI-Agent-Sandbox-roadmap.html
 export DOCKER_HOST=unix:///var/run/docker.sock
 docker build -t agent-sandbox/base:dev images/sandbox-base
 docker build -t agent-sandbox/verifier:dev images/verifier
-make test-docker    # seven baseline cases, the eighth is opt-in inside the VM
+make test-docker    # eight baseline cases, the ninth is opt-in inside the VM
 
 python3 -B -m benchmark.runner --harness reference --data-class synthetic --run-id demo-01
 xdg-open out/benchmark/demo-01/scorecard.html

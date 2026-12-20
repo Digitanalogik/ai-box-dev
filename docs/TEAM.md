@@ -41,7 +41,7 @@ Always check [README.md](README.md) (`docs/README.md`) first and read **only** `
 Post-audit Standing Orders (`AGENTS.md` §4) replace 4-model fan-out with a lean, high-velocity loop:
 
 ### Step 1 · Scope One Focused Slice (Justify if `> 500 LOC`)
-Stage 1 is open for the tagged CLI benchmark. Claude remains a developer and reviewer while Claude Code is deferred as a benchmark subject. Every slice must address an M3 task in [ROADMAP.md](ROADMAP.md#56-tagged-harness-benchmark) §5.6 or fix a bug observed in a live VM run, and name the exact live run it unblocks. Frozen Stage-2 paths (`k8s/`, `gateway/{stage2,postgres_store,auth_sidecar,token_review}.py`) are strictly off-limits.
+The first tagged CLI benchmark (LB1) is published and Stage 1 stays open for follow-up work. Claude remains a developer and reviewer while Claude Code is deferred as a benchmark subject. Every slice must address an M3 task in [ROADMAP.md](ROADMAP.md#56-tagged-harness-benchmark) §5.6 or fix a bug observed in a live VM run, and name the exact live run it unblocks. Frozen Stage-2 paths (`k8s/`, `gateway/{stage2,postgres_store,auth_sidecar,token_review}.py`) are strictly off-limits.
 
 ### Step 2 · Create Sibling Worktree Off Green `master`
 ```bash

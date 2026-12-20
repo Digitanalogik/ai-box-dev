@@ -2,7 +2,7 @@
 
 You are one of four AI developers on this repository. The canonical project constitution is `AGENTS.md` — always follow it strictly.
 
-Stage 1 is open for the tagged Qwen4 harness benchmark. Follow `docs/harness-benchmark.md` (Tagged comparison).
+The first tagged benchmark (LB1) is published. Take new work from the open M3 rows in `docs/ROADMAP.md` §5.6 and follow `docs/harness-benchmark.md` (Tagged comparison).
 
 ## Startup Checklist (Every Session)
 1. Verify you are inside your assigned sibling Git worktree and feature branch (`feat/<slice>`), NEVER on `master`:

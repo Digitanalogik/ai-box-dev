@@ -1,5 +1,7 @@
 # AI Agent Sandbox — Canonical Engineering & Multi-Agent Rules
 
+> **Development history.** Development continues in [Digitanalogik/ai-box](https://github.com/Digitanalogik/ai-box). Make new changes there. Change this repository only to correct its documentation.
+
 This file is the **single source of truth** for all human contributors and all four AI developers on this repository:
 - **ChatGPT 6.3 Astra** (OpenAI Codex — auto-reads `AGENTS.md`)
 - **Claude Opus 5.5** (Claude Code — auto-reads [CLAUDE.md](CLAUDE.md) → `AGENTS.md`)
@@ -73,7 +75,7 @@ Maintain state-of-the-art agentic security rigor across every slice:
 
 ## 4. Stage 1 harness benchmark and engineering rules
 
-> **Active goal — one tagged comparison on local Qwen4.** [ADR-0003](docs/adr/0003-reopen-stage1-benchmark.md) reopens Stage 1 development. Start with the [M3 queue](docs/ROADMAP.md#56-tagged-harness-benchmark) and [experiment protocol](docs/harness-benchmark.md#tagged-comparison). Pilot OpenCode first and DeepSeek Harness second against fresh Pi and Hermes controls. Build the Qwen Code and Cline CLI adapters next. Tatu requires both in the benchmark ([ADR-0004](docs/adr/0004-require-qwen-code-and-cline.md)). Keep Codex CLI on the Responses track. Defer Claude Code as a benchmark subject and the Messages relay beyond the first round. The [first live comparison](docs/results/harness-compare-2026-12-18.md) is historical evidence.
+> **Status — the first tagged comparison is done.** [LB1](https://git.viest.in/lb1-v1/) measured eight Chat clients on two local models from tag `benchmark-v1.0.0` (720 runs, [data](https://github.com/Digitanalogik/ai-box-results)). [ADR-0003](docs/adr/0003-reopen-stage1-benchmark.md) keeps Stage 1 open. Take new work from the open rows of the [M3 queue](docs/ROADMAP.md#56-tagged-harness-benchmark) and follow the [experiment protocol](docs/harness-benchmark.md#tagged-comparison). Keep Codex CLI on the Responses track (M3.6–M3.7). Claude Code as a benchmark subject and the Messages relay stay deferred. Do not mix new measurements with LB1.
 
 1. **Active Stage 1 and frozen Stage 2.**
    Build the adapters, native API support, larger fixture and measurement tooling needed for M3. Keep the existing shared-contract rule (§2). Never relax isolation, telemetry, DLP, budgets or human export approval to admit a client. Only run third-party harnesses in disposable, NIC-less Incus KVM run copies, with synthetic fixtures and no provider credentials. Tatu owns release tags. Rerun Pi and Hermes from the same tag as the new clients.

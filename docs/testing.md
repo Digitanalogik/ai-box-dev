@@ -24,7 +24,7 @@ Follow [the reporting rule](../AGENTS.md#offline-contracts). An unfiltered `gh r
 branch=$(git branch --show-current)
 sha=$(git rev-parse HEAD)
 set -o pipefail
-curl -qfsSG https://api.github.com/repos/Digitanalogik/ai-box/actions/workflows/ci.yml/runs \
+curl -qfsSG https://api.github.com/repos/Digitanalogik/ai-box-dev/actions/workflows/ci.yml/runs \
   --data-urlencode event=push --data-urlencode "branch=$branch" --data-urlencode "head_sha=$sha" |
   jq -r 'if .total_count == 0 then "missing" else
     .workflow_runs[] | [.head_branch,.head_sha,.html_url,.status,(.conclusion // "pending")] | @tsv end'
@@ -78,7 +78,7 @@ The [2026-12-18 evidence](results/m35-reasoning-calibration-2026-12-18.json) rec
 
 ### Tagged benchmark preparation
 
-Follow [M3](ROADMAP.md#56-tagged-harness-benchmark) and the [study protocol](harness-benchmark.md#tagged-comparison). Use the Pi and Hermes procedure below with the [OpenCode](../images/harnesses/README.md#opencode-cli-m33), [Goose](../images/harnesses/README.md#goose-cli-m316), [DeepSeek Harness](../images/harnesses/README.md#deepseek-harness-cli-m34), [Vibe](../images/harnesses/README.md#vibe-cli-m318), [Cline](../images/harnesses/README.md#cline-cli-m315) or [Qwen Code](../images/harnesses/README.md#qwen-code-cli-m314) build and launch settings. All six still need live S1 evidence.
+Follow [M3](ROADMAP.md#56-tagged-harness-benchmark) and the [study protocol](harness-benchmark.md#tagged-comparison). Use the Pi and Hermes procedure below with the [OpenCode](../images/harnesses/README.md#opencode-cli-m33), [Goose](../images/harnesses/README.md#goose-cli-m316), [DeepSeek Harness](../images/harnesses/README.md#deepseek-harness-cli-m34), [Vibe](../images/harnesses/README.md#vibe-cli-m318), [Cline](../images/harnesses/README.md#cline-cli-m315) or [Qwen Code](../images/harnesses/README.md#qwen-code-cli-m314) build and launch settings. All six passed live S1 in the [pilot](results/lb-pilot-2026-12-19.md) and were measured in [LB1](https://git.viest.in/lb1-v1/). Repeat the steps below for a new client, version or protocol.
 
 1. Build pinned images in an isolated preparation VM. Record provenance, turn off provisioning access, stop and snapshot before running third-party harnesses. Check template ancestry (C5). Use separate NIC-less run copies. Never mount a development worktree.
 2. Require an unattended S1 pass for **each** client, including Pi and Hermes. Use fresh state without a display, interactive terminal, browser login, saved session or startup downloads. Disable catalog refresh, telemetry, update checks, title generation and auxiliary models where supported. Inspect startup and task traces for background connections and match every model dispatch against the host ledger and provider counters. Unexplained model traffic blocks admission. Record missing observations as unknown. Confirm the standard task input, workspace edit, process exit, verifier result and review readiness. Record peak memory and process counts, effective output limit and reasoning settings per the [protocol](harness-benchmark.md#controls-and-schedule).
