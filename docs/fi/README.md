@@ -7,6 +7,7 @@ Tämä kansio kokoaa yhteen ajantasaiset suomenkieliset yleisesittelyt, live-ajo
 | Dokumentti | Kenelle | Sisältö |
 |---|---|---|
 | **[ESITTELY.md](ESITTELY.md)** | Päättäjät & kehittäjät | Ytimekäs yleisesittely järjestelmästä, kuudesta ydinkomponentista ja projektin nykytilasta |
+| **[AI-BOX-Projektiesittely.pdf](AI-BOX-Projektiesittely.pdf)** | Päättäjät & verkosto | Kaksisivuinen PDF-esittely: toimintamalli, julkaistut koetulokset ja rajaukset (PoC v1, 18.12.2026) |
 | **[Keskustelumuistio 17.12.2026](KESKUSTELUMUISTIO-2026-12-17.md)** | Omistaja ja kehittäjät | API-avainten eristys, Pi-kokeiden tulkinta ja ehdotus agenttien jatkokäytön arviointiin |
 | **[QUICKSTART-LIVE.md](QUICKSTART-LIVE.md)** | Operaattori | Docker ja Incus KVM, Pi ja VM:n Qwen3 (§5) tai isännän Qwen4 (§6) |
 | **[KAAVIOT.md](KAAVIOT.md)** | Arkkitehdit & katselmoijat | Viisi Mermaid-kaaviota kokeista, vastuurajoista, todistesulusta, viennistä ja tilakoneista |

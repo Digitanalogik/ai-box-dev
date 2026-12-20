@@ -1,7 +1,8 @@
 # Architecture Visuals & Regeneration Prompts
 
 This directory holds five architectural diagrams:
-- **English raster blueprints (`01`–`03`, `.jpg`):** Generated via **Google Antigravity Nano Banana (`image-generator`)** and visually QA-checked for orthogonal routing and label accuracy. Master regeneration prompts are preserved below.
+- **English raster blueprints (`01`–`03`, `.jpg`):** Generated via **Google Antigravity Nano Banana (`image-generator`)** and visually QA-checked for orthogonal routing and labels. Master regeneration prompts are preserved below.
+- **Known error in `01`:** the picture still shows an unmeasured `0.4ms` attestation label. Measured pre-key attestation takes about 1 ms under runc and about 45 ms under gVisor ([measurements](../results/attest-latency-2026-12-17.md)). The prompt below no longer asks for the label.
 - **Finnish vector diagrams (`04`–`05`, `.svg`):** Hand-crafted scalable SVGs ([04-ylatason-arkkitehtuuri-fi.svg](04-ylatason-arkkitehtuuri-fi.svg), [05-kerroseristys-ja-eteneminen-fi.svg](05-kerroseristys-ja-eteneminen-fi.svg)) embedded in [../fi/KAAVIOT.md](../fi/KAAVIOT.md).
 
 ---
@@ -31,7 +32,7 @@ VISUAL STYLE & AESTHETICS:
 EXACT SPATIAL LAYOUT (4 clean zones):
 1. TOP BAND ("CONTROL PLANE — TRUSTED HOST / PLATFORM"):
    - "Policy Compiler" / "Single Source of Truth" (dashed config lines down)
-   - "Sandbox Orchestrator" / "RO Import · Pre-Key Attestation (0.4ms)"
+   - "Sandbox Orchestrator" / "RO Import · Pre-Key Attestation"
    - "Telemetry Collector & Rules" / "SQLite WAL · AS-001..101 · 3-Schema Audit"
    - "Scoped Enforcer" (coral-red border) / "Least-Privilege · Attempt-Bound Kill"
 2. CENTER-LEFT HERO ZONE (cyan dashed border, "THE INVISIBLE BOX — ISOLATED SANDBOX"):

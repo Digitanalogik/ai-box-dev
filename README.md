@@ -5,12 +5,14 @@ AI Box runs coding agents in disposable virtual machines against a local languag
 **Stage 1 development is open.** Only Pi and Hermes have published live results on local Qwen4. OpenCode, DeepSeek Harness, Goose, Mistral Vibe and Qwen Code passed [scripted integration checks](docs/harness-benchmark.md#benchmark-harnesses). Each still needs a live S1 pilot. The [next comparison](docs/harness-benchmark.md#tagged-comparison) reruns Pi and Hermes from the same tag as the qualifying clients. [Qwen Code and Cline CLI](docs/adr/0004-require-qwen-code-and-cline.md) are also required in that comparison. Cline passed [scripted S1](docs/results/cl-s1-18.md) and awaits live S1. [M3.19](docs/ROADMAP.md#56-tagged-harness-benchmark) will apply the [32,000-token output limit](docs/adr/0005-common-chat-output-limit.md) to all eight Chat clients. Codex CLI needs a separate Responses route.
 
 - **To the agent inside:** It looks like a normal Linux workstation with a repo in `/workspace`, read-only task spec in `/input/TASK.md`, and a [Chat Completions endpoint](docs/architecture.md#inference-protocols-in-the-offline-vm) (`OPENAI_BASE_URL`) with a temporary key for this run. The wrapper configures the client without patching it.
-- **To the operator outside:** External pre-key isolation checks, a hardened LLM gateway (allowlist rebuild, blocking multi-part DLP, atomic token budgets, zero silent cloud failover), a pre-dispatch **Evidence Barrier**, a least-privilege **Scoped Enforcer**, an `O_NOFOLLOW` frozen **Diff/Export Gate** with digest-bound human approval, and a **Harness Trust & Cost Scorecard**.
+- **To the operator outside:** External pre-key isolation checks, a hardened LLM gateway (allowlist rebuild, blocking multi-part DLP, atomic token budgets, zero silent cloud failover), a pre-dispatch **Evidence Barrier**, a least-privilege **Scoped Enforcer**, a **Diff/Export Gate** that inspects the workspace with `O_NOFOLLOW` reads after its writers stop and releases nothing without digest-bound human approval, and a **Harness Trust & Cost Scorecard**.
 - **Deployment.** Stage 1 runs third-party agents inside a LAN-isolated disposable **Incus KVM** VM. Stage 2 Kubernetes work remains frozen.
 
 ![AI Agent Sandbox — The Invisible Box Architecture](docs/images/01-invisible-box-architecture.jpg)
 
-*Conceptual design. See the [measured configuration and trust boundaries](docs/architecture.md#host-inference-for-an-offline-pi-run) for P2.1.*
+*Design picture, AI-generated. It also shows parts that were never built or remain frozen, such as PostgreSQL, the Kubernetes sidecar and OTel/SIEM, and two unmeasured figures: the `0.4ms` attestation label and the `<100ms` revocation target. Measured pre-key attestation takes about 1 ms under runc and about 45 ms under gVisor ([measurements](docs/results/attest-latency-2026-12-17.md)). See the [measured configuration and trust boundaries](docs/architecture.md#host-inference-for-an-offline-pi-run).*
+
+*Suomeksi: [kaksisivuinen projektiesittely (PDF)](docs/fi/AI-BOX-Projektiesittely.pdf) ja [suomenkieliset oppaat](docs/fi/README.md).*
 
 ---
 
@@ -20,16 +22,16 @@ AI Box runs coding agents in disposable virtual machines against a local languag
 
 The [original stack decision](docs/adr/0002-adopt-nothing-new-lock-stack.md) closed the first study. [ADR-0003](docs/adr/0003-reopen-stage1-benchmark.md) reopens development for the comparison. Stage 2 stays frozen.
 
-**Step 4 completed on 16 December 2026.** Pi 1.10.0 and local Qwen3-4B passed S1–S3 in two offline Incus KVM VMs. The verifier caught the same Python syntax error in S4 twice. No agent output was released. Read the [research report](docs/results/pi-study-2026-12-16.md), [run log](docs/results/pi-live-2026-12-16.md) and [repeat scorecard](docs/results/pi-suite-02.html).
+**First Pi run (Step 4) completed on 16 December 2026.** Pi 1.10.0 and local Qwen3-4B passed S1–S3 in two offline Incus KVM VMs. The verifier caught the same Python syntax error in S4 twice. No agent output was released. Read the [research report](docs/results/pi-study-2026-12-16.md), [run log](docs/results/pi-live-2026-12-16.md) and [repeat scorecard](docs/results/pi-suite-02.html).
 
 **P2.1 integrated (`f1833e1`).** With [workstation Qwen4](docs/architecture.md#host-inference-for-an-offline-pi-run) and gVisor, Pi passed four standalone S1 checks and all 16 tasks in four repeated suites. The [study](docs/results/p21-study.md) links the [final scorecard](docs/results/p21-q4-suite-04.html) and [per-call observations](docs/results/p21-observations.json). All exports remained pending.
 
-**Supervised live round (2026-12-18, `feat/claude-live-test`, reviewed by Astra).** Run copies now have no network device. In such a copy Pi passed 9 of 9 tasks with 54 matched calls, and each output matched P2.1. A live sensor outage stopped all later model dispatch. The [study](docs/results/live-round-2026-12-18.md) adds per-call provider telemetry, an inside-out probe and gVisor attestation latency (about 45 ms). A follow-up settles host usage against the model service's own counters. Owner decisions `L1`–`L6` are tracked in `P2.8`: `L1`, `L2`, `L4`, `L5` and `L6` are merged, `L4`'s pinned sampling is [confirmed live](docs/results/l4-live-2026-12-18.md), and `L3` (interrupted host session) keeps the manual "stop the run VM" recovery rule with no teardown code path.
+**Supervised live round (2026-12-18, `feat/claude-live-test`, reviewed by ChatGPT 6.3 "Astra" in Codex).** Run copies now have no network device. In such a copy Pi passed 9 of 9 tasks with 54 matched calls, and each output matched P2.1. A live sensor outage stopped all later model dispatch. The [study](docs/results/live-round-2026-12-18.md) adds per-call provider telemetry, an inside-out probe and gVisor attestation latency (about 45 ms). A follow-up settles host usage against the model service's own counters. The round led to six owner decisions (`L1`–`L6`, ROADMAP `P2.8`). Five are merged, and the pinned sampling from `L4` is [confirmed live](docs/results/l4-live-2026-12-18.md). `L3` keeps a manual rule instead of new code: stop the run VM after an interrupted host session.
 
 ### Evidence and limits
 
 - **Tier 1.** `make check` covers contracts, unit tests and documentation. The suite takes about 5 seconds. See [LR-01](docs/ROADMAP.md) for historical timing.
-- **Tier 2.** The six baseline Docker tests passed inside the VM. The P2.1 VM run also enabled the seventh test for the `runsc` mount, denied write and sensor outage controls.
+- **Tier 2.** The Docker suite has eight baseline tests and a ninth, opt-in test for the `runsc` mount, denied write and sensor-outage controls inside the VM. The [harness comparison](docs/results/harness-compare-2026-12-18.md) run passed all eight tests that existed then. All nine passed after M3.17 ([ROADMAP](docs/ROADMAP.md#56-tagged-harness-benchmark)).
 - **Tier 3.** Step 4 used `runc` with synthetic lifecycle events. P2.1 recorded 36,380 selected seccheck frames across 20 Qwen4 task executions and reconciled 120 calls. No Qwen4 task triggered a recorded policy control. The 2026-12-18 round triggered the sensor-outage control live on the real host route. The workload repeats one small coding problem. Neither general security nor production readiness follows from it. Both `runtime_verified` and `release_gate_opened` remain false.
 
 | Track / Milestone | Status | Summary |
@@ -92,6 +94,7 @@ See [docs/testing.md](docs/testing.md) (English) or [docs/fi/QUICKSTART-LIVE.md]
 |---|---|
 | `contracts/` | Machine-checked v1 JSON Schemas (`audit_event`, `decision`, `action_receipt`) + `harness.md` |
 | `policy/` | Policy rules (`sandbox.json`) and profile compiler (`profiles/profiles.json`, `compiler.py`) |
+| `controller/` | Loads the reviewed policy once and hashes its exact Git bytes (`policy.py`); models controller-owned review decisions (`review.py`) |
 | `orchestrator/` | Stage 1 driver for rootful Docker (`docker_driver.py`), `/proc` attestation (`attest.py`), CLI (`cli.py`) |
 | `gateway/` | Hardened LLM Gateway (`server.py`, `store.py`, `contract.py`, `config.json`) + frozen Stage-2 adapters |
 | `observe/` & `enforcer/` | SQLite WAL collector (`collector.py`, `wal.py`), decision engine (`decision.py`), scoped `enforcer.py` |
@@ -100,6 +103,7 @@ See [docs/testing.md](docs/testing.md) (English) or [docs/fi/QUICKSTART-LIVE.md]
 | `benchmark/` & `images/` | Unarmed `S1`–`S4` fixtures, Trust Scorecard, CLI runner, hardened base/verifier/harness Dockerfiles |
 | `sensor/` & `lab/` | `runsc` `seccheck` pin/requirements (`sensor/gvisor/`), Linux bubblewrap canary & offline `vm0/` wire codec |
 | `tools/` | `wt.py` (worktrees), `incus_lab.sh` (Incus KVM VM), `runsc_preflight.py`, `m2_d1_spike.py pi` (host inference), `backlog.py`, `traceability.py` |
+| `tests/` & `reviews/` | Tier-1 unit and contract tests (`make check`) and the opt-in Docker suite (`tests/test_e2e_docker.py`); scripts that reproduce the reviews and live rounds cited in `docs/results/` |
 | `k8s/` | **[FROZEN]** Stage-2 Kubernetes, Cilium, PostgreSQL, OTel, and gVisor deployment templates |
 | `docs/` | Distilled documentation tree (see map below) |
 
@@ -116,8 +120,14 @@ See [docs/testing.md](docs/testing.md) (English) or [docs/fi/QUICKSTART-LIVE.md]
 | **[docs/harness-benchmark.md](docs/harness-benchmark.md)** | Agents & Humans | Pluggable harness contract, `S1`–`S4` suite, verifier, and scorecard |
 | **[docs/results/vm-rehearsal-2026-12-15.md](docs/results/vm-rehearsal-2026-12-15.md)** | Agents & Lead | First live dark Incus KVM VM rehearsal log (`P0.1` 7/7, Docker E2E 6/6, `S1`–`S4` findings) |
 | **[docs/TEAM.md](docs/TEAM.md)** | Lead & Agents | 4-model multi-agent playbook, Git worktree workflow (`tools/wt.py`), and Reality-Reset guardrails |
-| **[docs/fi/README.md](docs/fi/README.md)** | Finnish Readers | Finnish executive overview, copy-paste live runbook, 5-level visual diagrams, security summary & AI leadership study |
+| **[docs/fi/README.md](docs/fi/README.md)** | Finnish Readers | Finnish executive overview, copy-paste live runbook, 5-level visual diagrams, security summary & AI leadership study, plus a two-page PDF summary |
 | **[docs/audit/README.md](docs/audit/README.md)** | Lead & Auditors | External flagship cold audits (`EXTERNAL-AUDIT-FABLE.md`, `EXTERNAL-AUDIT-CARBON.md`) |
 | **[docs/k8s-deployment.md](docs/k8s-deployment.md)** | Future Stage 2 | **[FROZEN FUTURE VISION]** Stage 1 → Stage 2 corporate Kubernetes promotion guide |
 | **[docs/archive/README.md](docs/archive/README.md)** | Reference Only | Frozen Phase-0 Finnish traceability baseline (`D1`–`D56`), W01/W02 cards, closed M1 sprint, and pre-audit pack |
 | **[AGENTS.md](AGENTS.md)** · **[SECURITY.md](SECURITY.md)** | Everyone | Canonical multi-agent engineering constitution (`I1`–`I10`, §4 Reality-Reset) and security/trust boundaries |
+
+---
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). Third-party harnesses, models and tools used with the box keep their own licenses.
